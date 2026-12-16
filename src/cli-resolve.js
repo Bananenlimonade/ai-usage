@@ -27,6 +27,20 @@ export function getDataDir() {
 }
 
 /**
+ * Safely checks whether a filesystem path points to an existing regular file.
+ * @param {string|null|undefined} candidate
+ * @returns {boolean}
+ */
+function isExistingFile(candidate) {
+  if (!candidate) return false;
+  try {
+    return fs.statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Returns the first existing path from candidates, or fallback if none exist.
  * @param {string[]} candidates
  * @param {string} fallback
@@ -34,11 +48,65 @@ export function getDataDir() {
  */
 function resolveFirstExisting(candidates, fallback) {
   for (const candidate of candidates) {
-    if (candidate && fs.existsSync(candidate)) {
+    if (isExistingFile(candidate)) {
       return candidate;
     }
   }
   return fallback;
+}
+
+/**
+ * Searches PATH directories for an executable without spawning external processes.
+ * @param {string[]} commandNames
+ * @param {{ pathEnv?: string, pathextEnv?: string, platform?: string }} [options]
+ * @returns {string|null}
+ */
+export function findExecutableInPath(
+  commandNames,
+  {
+    pathEnv = process.env.PATH,
+    pathextEnv = process.env.PATHEXT,
+    platform = process.platform
+  } = {}
+) {
+  if (!pathEnv || !Array.isArray(commandNames) || commandNames.length === 0) {
+    return null;
+  }
+
+  const dirs = String(pathEnv)
+    .split(path.delimiter)
+    .map((d) => d.replace(/^"+|"+$/g, '').trim())
+    .filter(Boolean);
+
+  const isWin = platform === 'win32';
+  const extensions = isWin
+    ? String(pathextEnv || '.EXE;.CMD;.BAT;.COM')
+      .split(';')
+      .map((ext) => ext.trim())
+      .filter(Boolean)
+    : [''];
+
+  for (const dir of dirs) {
+    for (const rawName of commandNames) {
+      const name = String(rawName || '').trim();
+      if (!name) continue;
+
+      if (!isWin || path.extname(name)) {
+        const direct = path.join(dir, name);
+        if (isExistingFile(direct)) return direct;
+        continue;
+      }
+
+      for (const ext of extensions) {
+        const cleanExt = ext.toLowerCase();
+        const normalizedExt = cleanExt.startsWith('.') ? cleanExt : `.${cleanExt}`;
+        const candidate = path.join(dir, `${name}${normalizedExt}`);
+        if (isExistingFile(candidate)) return candidate;
+      }
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -47,10 +115,22 @@ function resolveFirstExisting(candidates, fallback) {
  */
 export function resolveAgy() {
   const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-  return resolveFirstExisting(
-    [path.join(localAppData, 'agy', 'bin', 'agy.exe')],
-    'agy'
-  );
+  const candidates = process.platform === 'win32'
+    ? [path.join(localAppData, 'agy', 'bin', 'agy.exe')]
+    : [];
+  const inPath = findExecutableInPath(['agy']);
+  if (inPath) candidates.push(inPath);
+  return resolveFirstExisting(candidates, 'agy');
+}
+
+/**
+ * Returns true if the Antigravity CLI appears to be installed locally.
+ * @returns {boolean}
+ */
+export function isAgyInstalled() {
+  const resolved = resolveAgy();
+  if (resolved !== 'agy' && isExistingFile(resolved)) return true;
+  return Boolean(findExecutableInPath(['agy']));
 }
 
 /**
@@ -59,10 +139,22 @@ export function resolveAgy() {
  */
 export function resolveClaude() {
   const userProfile = process.env.USERPROFILE || os.homedir();
-  return resolveFirstExisting(
-    [path.join(userProfile, '.local', 'bin', 'claude.exe')],
-    'claude'
-  );
+  const candidates = process.platform === 'win32'
+    ? [path.join(userProfile, '.local', 'bin', 'claude.exe')]
+    : [path.join(userProfile, '.local', 'bin', 'claude')];
+  const inPath = findExecutableInPath(['claude']);
+  if (inPath) candidates.push(inPath);
+  return resolveFirstExisting(candidates, 'claude');
+}
+
+/**
+ * Returns true if the Claude Code CLI appears to be installed locally.
+ * @returns {boolean}
+ */
+export function isClaudeInstalled() {
+  const resolved = resolveClaude();
+  if (resolved !== 'claude' && isExistingFile(resolved)) return true;
+  return Boolean(findExecutableInPath(['claude']));
 }
 
 /**
@@ -73,14 +165,31 @@ export function resolveClaude() {
 export function resolveCodexLaunch() {
   const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
   const codexJs = path.join(appData, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-  if (fs.existsSync(codexJs)) {
+  if (isExistingFile(codexJs)) {
     return {
       command: process.execPath,
       argsPrefix: [codexJs]
+    };
+  }
+  if (process.platform !== 'win32') {
+    return {
+      command: findExecutableInPath(['codex']) || 'codex',
+      argsPrefix: []
     };
   }
   return {
     command: 'cmd.exe',
     argsPrefix: ['/d', '/s', '/c', 'codex']
   };
+}
+
+/**
+ * Returns true if the Codex CLI appears to be installed locally.
+ * @returns {boolean}
+ */
+export function isCodexInstalled() {
+  const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  const codexJs = path.join(appData, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+  if (isExistingFile(codexJs)) return true;
+  return Boolean(findExecutableInPath(['codex']));
 }

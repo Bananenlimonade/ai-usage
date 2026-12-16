@@ -22,6 +22,9 @@
           <span class="btn-spinner" aria-hidden="true"></span>
           <span class="btn-label">Aktualisieren</span>
         </button>
+        <button id="providers-btn" class="btn btn-ghost" type="button" aria-expanded="false">
+          Anbieter
+        </button>
         <button id="removed-models-btn" class="btn btn-ghost" type="button" aria-expanded="false">
           Entfernte Modelle (0)
         </button>
@@ -37,6 +40,17 @@
     <section id="summary-strip" class="summary-strip" aria-label="Kurzübersicht"></section>
 
     <main class="main-content">
+      <section id="providers-panel" class="panel is-hidden" aria-label="Anbieter-Plugins">
+        <div class="panel-header">
+          <div>
+            <h2 id="providers-panel-title">Anbieter-Plugins</h2>
+            <p id="providers-panel-subtitle" class="panel-sub"></p>
+          </div>
+        </div>
+        <p id="providers-panel-hint" class="panel-hint is-hidden"></p>
+        <div id="providers-config-list" class="providers-config-list"></div>
+      </section>
+
       <section id="providers-grid" class="providers-grid" aria-label="KI-Anbieter"></section>
 
       <section id="removed-models-panel" class="panel is-hidden" aria-label="Nicht mehr verfügbare Modelle">

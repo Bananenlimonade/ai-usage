@@ -22,7 +22,10 @@
   };
   let activeRange = window.AiUsageChart?.loadActiveRange?.() || '24h';
   const hiddenSeries = window.AiUsageChart?.loadHiddenSeries?.() || new Set();
+  let savedLocalOrder = window.AiUsageCards?.loadProviderOrder?.() || [];
   let isRefreshing = false;
+  let isSavingConfig = false;
+  let providersPanelOpen = false;
   let removedPanelOpen = false;
   let removedFilter = 'all';
 
@@ -30,10 +33,16 @@
     modePill: document.getElementById('mode-pill'),
     syncStatus: document.getElementById('sync-status'),
     refreshBtn: document.getElementById('refresh-btn'),
+    providersBtn: document.getElementById('providers-btn'),
     removedModelsBtn: document.getElementById('removed-models-btn'),
     themeBtn: document.getElementById('theme-btn'),
     langBtn: document.getElementById('lang-btn'),
     summaryStrip: document.getElementById('summary-strip'),
+    providersPanel: document.getElementById('providers-panel'),
+    providersPanelTitle: document.getElementById('providers-panel-title'),
+    providersPanelSubtitle: document.getElementById('providers-panel-subtitle'),
+    providersPanelHint: document.getElementById('providers-panel-hint'),
+    providersConfigList: document.getElementById('providers-config-list'),
     providersGrid: document.getElementById('providers-grid'),
     removedModelsPanel: document.getElementById('removed-models-panel'),
     removedModelsTitle: document.getElementById('removed-models-title'),
@@ -225,6 +234,18 @@
 
     dom.summaryStrip.setAttribute('aria-label', i18n.t('summaryAriaLabel'));
     dom.providersGrid.setAttribute('aria-label', i18n.t('providersAriaLabel'));
+    if (dom.providersBtn) {
+      dom.providersBtn.textContent = i18n.t('providersBtn');
+    }
+    if (dom.providersPanel) {
+      dom.providersPanel.setAttribute('aria-label', i18n.t('providersPanelTitle'));
+    }
+    if (dom.providersPanelTitle) {
+      dom.providersPanelTitle.textContent = i18n.t('providersPanelTitle');
+    }
+    if (dom.providersPanelHint) {
+      dom.providersPanelHint.textContent = IS_FILE_MODE ? i18n.t('providerStaticHint') : '';
+    }
     dom.removedModelsPanel.setAttribute('aria-label', i18n.t('removedPanelTitle'));
     dom.removedFilterTabs.setAttribute('aria-label', i18n.t('removedFilterAriaLabel'));
     dom.rangeTabs.setAttribute('aria-label', i18n.t('rangeAriaLabel'));
@@ -262,6 +283,9 @@
       if (p.status === 'error') {
         dotClass = 'dot-crit';
         valText = i18n.t('summaryError');
+      } else if (p.status === 'not_installed') {
+        dotClass = 'dot-muted';
+        valText = i18n.t('statusNotInstalled');
       } else if (allBuckets.length > 0) {
         const maxUsed = Math.max(...allBuckets.map(getBucketUsedPercent));
         const tone = getTone(maxUsed);
@@ -294,6 +318,9 @@
     }
     if (provider.status === 'error') {
       return el('span', { className: 'pill pill-crit' }, i18n.t('statusError'));
+    }
+    if (provider.status === 'not_installed') {
+      return el('span', { className: 'pill pill-muted' }, i18n.t('statusNotInstalled'));
     }
     return el('span', { className: 'pill pill-muted' }, provider.planTier || i18n.t('statusWaiting'));
   }
@@ -404,11 +431,218 @@
     }
   }
 
+  function buildWebLinksMap(snapshot) {
+    const merged = { ...PROVIDER_WEB_LINKS };
+    for (const plugin of snapshot?.providerPlugins || []) {
+      if (plugin?.id && plugin?.webLink) {
+        merged[plugin.id] = plugin.webLink;
+      }
+    }
+    return merged;
+  }
+
+  function getEffectiveProviderOrder(snapshot) {
+    const serverOrder = Array.isArray(snapshot?.config?.providerOrder)
+      ? snapshot.config.providerOrder
+      : [];
+    if (IS_FILE_MODE) {
+      return savedLocalOrder.length > 0 ? savedLocalOrder : serverOrder;
+    }
+    return serverOrder.length > 0 ? serverOrder : savedLocalOrder;
+  }
+
+  function applySortOrder(items, order) {
+    return window.AiUsageCards?.sortByProviderOrder
+      ? window.AiUsageCards.sortByProviderOrder(items, order)
+      : [...(Array.isArray(items) ? items : [])];
+  }
+
+  async function handleProviderOrderUpdate(nextOrder) {
+    if (!Array.isArray(nextOrder) || nextOrder.length === 0) return;
+    savedLocalOrder = [...nextOrder];
+    window.AiUsageCards?.saveProviderOrder?.(savedLocalOrder);
+
+    if (currentSnapshot) {
+      currentSnapshot.providers = applySortOrder(currentSnapshot.providers || [], savedLocalOrder);
+      if (Array.isArray(currentSnapshot.providerPlugins)) {
+        currentSnapshot.providerPlugins = applySortOrder(currentSnapshot.providerPlugins, savedLocalOrder);
+      }
+      currentSnapshot.config = {
+        ...(currentSnapshot.config || { version: 1, providers: {} }),
+        providerOrder: [...savedLocalOrder]
+      };
+      renderSnapshot(currentSnapshot);
+    }
+
+    if (IS_FILE_MODE) return;
+
+    try {
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ providerOrder: savedLocalOrder })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      renderSnapshot(data);
+    } catch (err) {
+      dom.syncStatus.textContent = i18n.t('providerSaveError', { err: err.message });
+    }
+  }
+
+  function handleCardReorder(draggedId, targetId) {
+    if (!currentSnapshot) return;
+    const order = getEffectiveProviderOrder(currentSnapshot);
+    const baseItems = applySortOrder(
+      Array.isArray(currentSnapshot.providerPlugins) && currentSnapshot.providerPlugins.length > 0
+        ? currentSnapshot.providerPlugins
+        : (currentSnapshot.providers || []),
+      order
+    );
+    const baseIds = baseItems.map((item) => item?.id).filter(Boolean);
+    const nextOrder = window.AiUsageCards?.reorderProviderIds?.(baseIds, draggedId, targetId);
+    if (Array.isArray(nextOrder) && nextOrder.length > 0) {
+      handleProviderOrderUpdate(nextOrder);
+    }
+  }
+
+  async function handleProviderModeChange(providerId, mode) {
+    if (IS_FILE_MODE || isSavingConfig) return;
+    isSavingConfig = true;
+    renderProvidersConfigMenu(currentSnapshot?.providerPlugins);
+
+    try {
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ providers: { [providerId]: mode } })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      isSavingConfig = false;
+      renderSnapshot(data);
+    } catch (err) {
+      isSavingConfig = false;
+      dom.syncStatus.textContent = i18n.t('providerSaveError', { err: err.message });
+      renderProvidersConfigMenu(currentSnapshot?.providerPlugins);
+    }
+  }
+
+  function renderProvidersConfigMenu(providerPlugins) {
+    if (!dom.providersPanel || !dom.providersBtn) return;
+
+    const plugins = applySortOrder(
+      Array.isArray(providerPlugins) ? providerPlugins : [],
+      getEffectiveProviderOrder(currentSnapshot)
+    );
+    const activeCount = plugins.filter((p) => p.enabled).length;
+
+    dom.providersBtn.setAttribute('aria-expanded', String(providersPanelOpen));
+    dom.providersPanel.classList.toggle('is-hidden', !providersPanelOpen);
+    if (!providersPanelOpen) return;
+
+    if (dom.providersPanelSubtitle) {
+      dom.providersPanelSubtitle.textContent = i18n.t('providersPanelSubtitle', {
+        active: activeCount,
+        total: plugins.length
+      });
+    }
+    if (dom.providersPanelHint) {
+      dom.providersPanelHint.classList.toggle('is-hidden', !IS_FILE_MODE);
+      dom.providersPanelHint.textContent = IS_FILE_MODE ? i18n.t('providerStaticHint') : '';
+    }
+
+    dom.providersConfigList.replaceChildren();
+    const modeOptions = [
+      { id: 'auto', key: 'providerModeAuto' },
+      { id: 'enabled', key: 'providerModeOn' },
+      { id: 'disabled', key: 'providerModeOff' }
+    ];
+
+    plugins.forEach((p, idx) => {
+      const currentMode = p.mode || 'auto';
+      const orderControls = el('div', { className: 'segmented provider-order-btns' },
+        el('button', {
+          type: 'button',
+          className: 'seg-btn',
+          title: i18n.t('moveUpLabel'),
+          'aria-label': `${p.name}: ${i18n.t('moveUpLabel')}`,
+          disabled: idx === 0 ? 'disabled' : null,
+          onClick: () => {
+            if (idx > 0) {
+              handleCardReorder(p.id, plugins[idx - 1].id);
+            }
+          }
+        }, '↑'),
+        el('button', {
+          type: 'button',
+          className: 'seg-btn',
+          title: i18n.t('moveDownLabel'),
+          'aria-label': `${p.name}: ${i18n.t('moveDownLabel')}`,
+          disabled: idx === plugins.length - 1 ? 'disabled' : null,
+          onClick: () => {
+            if (idx < plugins.length - 1) {
+              handleCardReorder(p.id, plugins[idx + 1].id);
+            }
+          }
+        }, '↓')
+      );
+
+      const modeControls = el('div', { className: 'segmented' },
+        ...modeOptions.map((opt) =>
+          el('button', {
+            type: 'button',
+            className: `seg-btn ${currentMode === opt.id ? 'is-active' : ''}`,
+            disabled: IS_FILE_MODE || isSavingConfig ? 'disabled' : null,
+            onClick: () => {
+              if (currentMode !== opt.id && !IS_FILE_MODE && !isSavingConfig) {
+                handleProviderModeChange(p.id, opt.id);
+              }
+            }
+          }, i18n.t(opt.key))
+        )
+      );
+
+      dom.providersConfigList.appendChild(
+        el('div', { className: 'provider-config-row' },
+          el('div', { className: 'provider-config-main' },
+            el('strong', {}, p.name),
+            el('code', { className: 'provider-config-cli' }, p.cliName || p.id),
+            el('span', { className: `pill ${p.installed ? 'pill-ok' : 'pill-muted'}` },
+              p.installed ? i18n.t('providerInstalled') : i18n.t('providerNotFound'))
+          ),
+          el('div', { className: 'provider-config-controls' },
+            orderControls,
+            modeControls
+          )
+        )
+      );
+    });
+  }
+
   function renderHistory(history) {
+    let effectiveHistory = history;
+    if (history?.series && Array.isArray(currentSnapshot?.providerPlugins)) {
+      const enabledIds = new Set(
+        currentSnapshot.providerPlugins.filter((p) => p.enabled).map((p) => p.id)
+      );
+      const filteredSeries = {};
+      for (const [id, s] of Object.entries(history.series)) {
+        if (!s?.providerId || enabledIds.has(s.providerId)) {
+          filteredSeries[id] = s;
+        }
+      }
+      effectiveHistory = { ...history, series: filteredSeries };
+    }
+
     window.AiUsageChart?.renderHistoryChart({
       legendEl: dom.historyLegend,
       chartWrapEl: dom.historyChartWrap,
-      history,
+      history: effectiveHistory,
       activeRange,
       hiddenSeries,
       onToggleSeries: (id) => {
@@ -435,31 +669,54 @@
       return;
     }
     currentSnapshot = snapshot;
+    const effectiveOrder = getEffectiveProviderOrder(snapshot);
+    const orderedProviders = applySortOrder(snapshot.providers, effectiveOrder);
+    const orderedPlugins = applySortOrder(snapshot.providerPlugins || [], effectiveOrder);
+
     dom.syncStatus.setAttribute('data-generated-at', snapshot.generatedAt || '');
     dom.syncStatus.textContent = i18n.t('syncStatus', {
       rel: formatRelativeSync(snapshot.generatedAt),
       ms: snapshot.syncDurationMs ?? '-'
     });
 
-    const allBuckets = snapshot.providers.flatMap((p) => (p.groups || []).flatMap((g) => g.buckets || []));
+    const allBuckets = orderedProviders.flatMap((p) => (p.groups || []).flatMap((g) => g.buckets || []));
     const activeValues = allBuckets.map(getBucketUsedPercent).filter((v) => Number.isFinite(v));
     document.title = activeValues.length > 0
       ? i18n.t('pageTitleMax', { pct: Math.max(...activeValues) })
       : i18n.t('pageTitleEmpty');
 
-    renderSummary(snapshot.providers);
-    window.AiUsageCards?.renderProviders(dom.providersGrid, snapshot.providers, snapshot.modelsCatalog, {
-      el,
-      i18n,
-      getTone,
-      formatCountdown,
-      formatResetClock,
-      formatShortDate,
-      formatFullDateTime,
-      providerWebLinks: PROVIDER_WEB_LINKS,
-      renderStatusBadge
-    });
-    renderRemovedModelsMenu(snapshot.providers, snapshot.modelsCatalog);
+    renderSummary(orderedProviders);
+    if (orderedProviders.length === 0 && orderedPlugins.length > 0) {
+      dom.providersGrid.replaceChildren(
+        el('div', { className: 'card', style: 'grid-column: 1 / -1;' },
+          el('h2', { className: 'card-title' }, i18n.t('noActiveProvidersTitle')),
+          el('p', { className: 'card-sub', style: 'margin-top: 6px;' }, i18n.t('noActiveProvidersBody')),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-ghost btn-inline',
+            onClick: () => {
+              providersPanelOpen = true;
+              renderProvidersConfigMenu(orderedPlugins);
+            }
+          }, i18n.t('openProvidersBtn'))
+        )
+      );
+    } else {
+      window.AiUsageCards?.renderProviders(dom.providersGrid, orderedProviders, snapshot.modelsCatalog, {
+        el,
+        i18n,
+        getTone,
+        formatCountdown,
+        formatResetClock,
+        formatShortDate,
+        formatFullDateTime,
+        providerWebLinks: buildWebLinksMap(snapshot),
+        renderStatusBadge,
+        onReorderProviders: handleCardReorder
+      });
+    }
+    renderProvidersConfigMenu(orderedPlugins);
+    renderRemovedModelsMenu(orderedProviders, snapshot.modelsCatalog);
     renderHistory(snapshot.history);
   }
 
@@ -551,6 +808,13 @@
 
   dom.refreshBtn.addEventListener('click', handleRefresh);
 
+  if (dom.providersBtn) {
+    dom.providersBtn.addEventListener('click', () => {
+      providersPanelOpen = !providersPanelOpen;
+      renderProvidersConfigMenu(currentSnapshot?.providerPlugins);
+    });
+  }
+
   dom.removedModelsBtn.addEventListener('click', () => {
     removedPanelOpen = !removedPanelOpen;
     if (currentSnapshot) {
@@ -574,9 +838,10 @@
 
   window.addEventListener('storage', (ev) => {
     const chart = window.AiUsageChart;
+    const cards = window.AiUsageCards;
     const i18nMod = window.AiUsageI18n;
-    let shouldRender = false;
-    let langChanged = false;
+    let shouldRenderHistory = false;
+    let shouldRenderAll = false;
 
     if (i18nMod && (ev.key === i18nMod.LANG_STORAGE_KEY || ev.key === null)) {
       const nextLang = i18nMod.resolveInitialLang();
@@ -584,8 +849,15 @@
         activeLang = nextLang;
         i18n = i18nMod.createTranslator(activeLang);
         applyStaticTranslations();
-        langChanged = true;
+        shouldRenderAll = true;
       }
+    }
+    if (cards && (ev.key === cards.PROVIDER_ORDER_STORAGE_KEY || ev.key === null)) {
+      savedLocalOrder = cards.loadProviderOrder();
+      if (currentSnapshot?.config) {
+        currentSnapshot.config.providerOrder = [...savedLocalOrder];
+      }
+      shouldRenderAll = true;
     }
     if (chart && (ev.key === chart.HIDDEN_SERIES_STORAGE_KEY || ev.key === null)) {
       const nextHidden = chart.loadHiddenSeries();
@@ -593,21 +865,21 @@
       for (const id of nextHidden) {
         hiddenSeries.add(id);
       }
-      shouldRender = true;
+      shouldRenderHistory = true;
     }
     if (chart && (ev.key === chart.ACTIVE_RANGE_STORAGE_KEY || ev.key === null)) {
       activeRange = chart.loadActiveRange();
       syncRangeTabsUi();
-      shouldRender = true;
+      shouldRenderHistory = true;
     }
 
-    if (langChanged) {
+    if (shouldRenderAll) {
       if (currentSnapshot) {
         renderSnapshot(currentSnapshot);
       } else {
         renderEmptyState();
       }
-    } else if (shouldRender && currentSnapshot) {
+    } else if (shouldRenderHistory && currentSnapshot) {
       renderHistory(currentSnapshot.history);
     }
   });

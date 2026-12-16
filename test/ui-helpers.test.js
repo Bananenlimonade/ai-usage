@@ -54,6 +54,26 @@ class FakeElement {
     this.attributes = {};
     this.style = {};
     this.children = [];
+    this.listeners = {};
+    this.classList = {
+      add: (...cls) => {
+        const set = new Set(this.className.split(/\s+/).filter(Boolean));
+        for (const c of cls) set.add(c);
+        this.className = Array.from(set).join(' ');
+      },
+      remove: (...cls) => {
+        const drop = new Set(cls);
+        this.className = this.className.split(/\s+/).filter((c) => c && !drop.has(c)).join(' ');
+      },
+      toggle: (cls, force) => {
+        const has = this.hasClass(cls);
+        const want = force === undefined ? !has : Boolean(force);
+        if (want) this.classList.add(cls);
+        else this.classList.remove(cls);
+        return want;
+      },
+      contains: (cls) => this.hasClass(cls)
+    };
   }
 
   setAttribute(key, value) {
@@ -79,7 +99,26 @@ class FakeElement {
     return child;
   }
 
-  addEventListener() {}
+  addEventListener(type, fn) {
+    if (!this.listeners[type]) this.listeners[type] = [];
+    this.listeners[type].push(fn);
+  }
+
+  dispatchEvent(type, ev = {}) {
+    for (const fn of this.listeners[type] || []) {
+      fn(ev);
+    }
+  }
+
+  contains(target) {
+    if (target === this) return true;
+    for (const child of this.children) {
+      if (child instanceof FakeElement && child.contains(target)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   replaceChildren(...nodes) {
     this.children = [...nodes];
@@ -818,4 +857,120 @@ test('renderProviders and renderHistoryChart support English i18n translator', (
     i18n: enI18n
   });
   assert.match(legendEl.querySelectorAll('.legend-chip')[0].textContent, /5-hour limit/);
+});
+
+test('localizeStatusMessage and renderProviders render not_installed cleanly in EN and DE', () => {
+  const { localizeStatusMessage, createTranslator } = loadI18nModule();
+  const { renderProviders } = loadCardsModule();
+
+  const rawMsg = 'CLI "agy" nicht gefunden. Installiere sie oder stelle den Anbieter auf Auto/Aus.';
+  assert.equal(
+    localizeStatusMessage(rawMsg, 'en'),
+    'CLI "agy" not found. Install it or set this provider to Auto/Off.'
+  );
+  assert.equal(localizeStatusMessage(rawMsg, 'de'), rawMsg);
+
+  const el = createFakeEl();
+  const enI18n = createTranslator('en');
+  const container = new FakeElement('section');
+  renderProviders(container, [{
+    id: 'antigravity',
+    name: 'Antigravity',
+    subtitle: 'Google AI',
+    status: 'not_installed',
+    statusMessage: rawMsg,
+    groups: []
+  }], null, {
+    ...createTestCtx(el),
+    i18n: enI18n,
+    renderStatusBadge: () => el('span', { className: 'pill pill-muted' }, enI18n.t('statusNotInstalled'))
+  });
+
+  const card = container.children[0];
+  assert.equal(card.querySelectorAll('.banner-crit').length, 0);
+  assert.equal(card.querySelectorAll('.banner-muted').length, 1);
+  assert.equal(
+    card.querySelectorAll('.banner-muted')[0].textContent,
+    'CLI "agy" not found. Install it or set this provider to Auto/Off.'
+  );
+  assert.equal(card.querySelectorAll('.pill-muted')[0].textContent, 'Not installed');
+});
+
+test('AiUsageCards persists providerOrder and supports drag-and-drop card reordering', () => {
+  const {
+    loadProviderOrder,
+    saveProviderOrder,
+    reorderProviderIds,
+    sortByProviderOrder,
+    renderProviders
+  } = loadCardsModule();
+
+  assert.deepEqual([...reorderProviderIds(['antigravity', 'codex', 'claude'], 'antigravity', 'claude')], ['codex', 'claude', 'antigravity']);
+  assert.deepEqual([...reorderProviderIds(['antigravity', 'codex', 'claude'], 'codex', 'claude')], ['antigravity', 'claude', 'codex']);
+  assert.deepEqual([...reorderProviderIds(['antigravity', 'codex', 'claude'], 'claude', 'antigravity')], ['claude', 'antigravity', 'codex']);
+  assert.deepEqual([...reorderProviderIds(['antigravity', 'codex'], 'codex', 'codex')], ['antigravity', 'codex']);
+  assert.deepEqual([...reorderProviderIds(['antigravity', 'codex'], 'unknown', 'antigravity')], ['antigravity', 'codex']);
+
+  const ordered = sortByProviderOrder(
+    [{ id: 'antigravity' }, { id: 'codex' }, { id: 'claude' }],
+    ['claude', 'antigravity']
+  );
+  assert.deepEqual([...ordered].map((x) => x.id), ['claude', 'antigravity', 'codex']);
+
+  const storage = createMemoryStorage();
+  saveProviderOrder(['codex', 'codex', '', 'antigravity', 123], storage);
+  assert.deepEqual([...loadProviderOrder(storage)], ['codex', 'antigravity']);
+
+  storage.setItem('ai-usage-provider-order', '{corrupt');
+  assert.deepEqual([...loadProviderOrder(storage)], []);
+  assert.deepEqual([...loadProviderOrder(null)], []);
+
+  const throwingStorage = {
+    getItem() { throw new Error('SecurityError'); },
+    setItem() { throw new Error('QuotaExceededError'); }
+  };
+  assert.doesNotThrow(() => saveProviderOrder(['codex'], throwingStorage));
+  assert.deepEqual([...loadProviderOrder(throwingStorage)], []);
+
+  const el = createFakeEl();
+  const container = new FakeElement('section');
+  const reorderCalls = [];
+
+  renderProviders(container, [
+    { id: 'antigravity', name: 'Antigravity', status: 'ok', groups: [] },
+    { id: 'codex', name: 'Codex', status: 'ok', groups: [] }
+  ], null, {
+    ...createTestCtx(el),
+    onReorderProviders: (draggedId, targetId) => reorderCalls.push([draggedId, targetId])
+  });
+
+  const cards = container.children;
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].getAttribute('draggable'), 'true');
+  assert.equal(cards[0].getAttribute('data-provider-id'), 'antigravity');
+  assert.equal(cards[0].querySelectorAll('.card-drag-handle').length, 1);
+
+  const dataTransferPayload = {};
+  const dt = {
+    setData: (k, v) => { dataTransferPayload[k] = v; },
+    getData: (k) => dataTransferPayload[k] || ''
+  };
+  cards[1].dispatchEvent('dragstart', { target: cards[1], dataTransfer: dt, preventDefault: () => {} });
+  assert.equal(cards[1].hasClass('is-dragging'), true);
+
+  let overDefaultPrevented = false;
+  cards[0].dispatchEvent('dragover', {
+    dataTransfer: dt,
+    preventDefault: () => { overDefaultPrevented = true; }
+  });
+  assert.equal(overDefaultPrevented, true);
+  assert.equal(cards[0].hasClass('is-drag-over'), true);
+
+  cards[0].dispatchEvent('drop', {
+    dataTransfer: dt,
+    preventDefault: () => {}
+  });
+  assert.deepEqual(reorderCalls, [['codex', 'antigravity']]);
+  assert.equal(cards[0].hasClass('is-drag-over'), false);
+  assert.equal(cards[1].hasClass('is-dragging'), false);
 });

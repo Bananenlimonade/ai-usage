@@ -1,4 +1,7 @@
 (() => {
+  const target = typeof window !== 'undefined' ? window : globalThis;
+  const PROVIDER_ORDER_STORAGE_KEY = 'ai-usage-provider-order';
+
   const FALLBACK_MESSAGES = {
     modelTooltipFirstSeen: 'Erstmals gesehen: {dt}',
     modelTooltipLastSeen: 'Zuletzt gesehen: {dt}',
@@ -14,8 +17,115 @@
     creditsLabel: 'Credits: {val}',
     creditsUnlimited: 'Unbegrenzt',
     capturedLabel: 'Stand: {clock}',
-    availableModelsHeading: 'Verfügbare Modelle'
+    availableModelsHeading: 'Verfügbare Modelle',
+    cardDragHint: 'Ziehen zum Umsortieren'
   };
+
+  function resolveStorage(storageArg) {
+    try {
+      const store = storageArg === undefined ? target.localStorage : storageArg;
+      if (!store || typeof store.getItem !== 'function' || typeof store.setItem !== 'function') {
+        return null;
+      }
+      return store;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Loads persisted provider ID order from Web Storage.
+   * @param {Storage|null} [storage]
+   * @returns {string[]}
+   */
+  function loadProviderOrder(storage) {
+    try {
+      const store = resolveStorage(storage);
+      if (!store) return [];
+      const raw = store.getItem(PROVIDER_ORDER_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const seen = new Set();
+      const order = [];
+      for (const item of parsed) {
+        if (typeof item !== 'string') continue;
+        const id = item.trim();
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          order.push(id);
+        }
+      }
+      return order;
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Persists provider ID order to Web Storage.
+   * @param {string[]|null|undefined} order
+   * @param {Storage|null} [storage]
+   */
+  function saveProviderOrder(order, storage) {
+    try {
+      const store = resolveStorage(storage);
+      if (!store) return;
+      const seen = new Set();
+      const list = [];
+      for (const item of Array.isArray(order) ? order : []) {
+        if (typeof item !== 'string') continue;
+        const id = item.trim();
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          list.push(id);
+        }
+      }
+      store.setItem(PROVIDER_ORDER_STORAGE_KEY, JSON.stringify(list));
+    } catch { /* ignore */ }
+  }
+
+  /**
+   * Returns a new array sorted by matching `.id` positions in `order`.
+   * @template {{ id?: string }} T
+   * @param {T[]} items
+   * @param {string[]} order
+   * @returns {T[]}
+   */
+  function sortByProviderOrder(items, order) {
+    const list = Array.isArray(items) ? items : [];
+    const rankOrder = Array.isArray(order) ? order : [];
+    if (list.length <= 1 || rankOrder.length === 0) {
+      return [...list];
+    }
+    const rank = new Map(rankOrder.map((id, idx) => [id, idx]));
+    return list
+      .map((item, idx) => ({ item, idx }))
+      .sort((a, b) => {
+        const ra = rank.has(a.item?.id) ? rank.get(a.item.id) : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(b.item?.id) ? rank.get(b.item.id) : Number.MAX_SAFE_INTEGER;
+        return ra !== rb ? ra - rb : a.idx - b.idx;
+      })
+      .map((entry) => entry.item);
+  }
+
+  /**
+   * Moves `draggedId` to the position currently occupied by `targetId` and returns the new ID array.
+   * @param {string[]} ids
+   * @param {string} draggedId
+   * @param {string} targetId
+   * @returns {string[]}
+   */
+  function reorderProviderIds(ids, draggedId, targetId) {
+    const next = Array.isArray(ids) ? [...ids] : [];
+    if (!draggedId || !targetId || draggedId === targetId) return next;
+    const fromIdx = next.indexOf(draggedId);
+    const toIdx = next.indexOf(targetId);
+    if (fromIdx === -1 || toIdx === -1) return next;
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    return next;
+  }
 
   function resolveI18n(ctx) {
     if (ctx?.i18n && typeof ctx.i18n.t === 'function') {
@@ -289,14 +399,42 @@
     const i18n = resolveI18n(ctx);
     container.replaceChildren();
 
-    for (const p of providers || []) {
+    const providerList = Array.isArray(providers) ? providers : [];
+    const isReorderable = providerList.length > 1 && typeof ctx.onReorderProviders === 'function';
+    let draggedId = null;
+    const renderedCards = [];
+
+    const clearDragClasses = () => {
+      for (const c of renderedCards) {
+        c.classList?.remove('is-dragging');
+        c.classList?.remove('is-drag-over');
+      }
+    };
+
+    for (const p of providerList) {
       const providerCatalog = modelsCatalog?.providers?.[p.id] || {};
-      const card = el('article', { className: 'card' });
+      const card = el('article', {
+        className: `card${isReorderable ? ' card-draggable' : ''}`,
+        'data-provider-id': p.id,
+        draggable: isReorderable ? 'true' : null
+      });
+      renderedCards.push(card);
+
+      const titleNode = isReorderable
+        ? el('div', { className: 'card-title-row' },
+            el('span', {
+              className: 'card-drag-handle',
+              'aria-hidden': 'true',
+              title: i18n.t('cardDragHint')
+            }, '⋮⋮'),
+            el('h2', { className: 'card-title' }, p.name)
+          )
+        : el('h2', { className: 'card-title' }, p.name);
 
       card.appendChild(
         el('div', { className: 'card-header' },
           el('div', {},
-            el('h2', { className: 'card-title' }, p.name),
+            titleNode,
             el('p', { className: 'card-sub' }, p.subtitle || p.source)
           ),
           renderStatusBadge(p)
@@ -335,6 +473,54 @@
       const footer = renderCardFooter(p, ctx);
       if (footer) {
         card.appendChild(footer);
+      }
+
+      if (isReorderable && typeof card.addEventListener === 'function') {
+        card.addEventListener('dragstart', (ev) => {
+          if (ev?.target?.closest?.('a, button, summary, input')) {
+            ev.preventDefault?.();
+            return;
+          }
+          draggedId = p.id;
+          card.classList?.add('is-dragging');
+          if (ev?.dataTransfer) {
+            ev.dataTransfer.effectAllowed = 'move';
+            ev.dataTransfer.setData?.('text/plain', p.id);
+          }
+        });
+
+        card.addEventListener('dragover', (ev) => {
+          if (!draggedId || draggedId === p.id) return;
+          ev?.preventDefault?.();
+          if (ev?.dataTransfer) {
+            ev.dataTransfer.dropEffect = 'move';
+          }
+          for (const c of renderedCards) {
+            if (c !== card) c.classList?.remove('is-drag-over');
+          }
+          card.classList?.add('is-drag-over');
+        });
+
+        card.addEventListener('dragleave', (ev) => {
+          if (!ev?.relatedTarget || !card.contains?.(ev.relatedTarget)) {
+            card.classList?.remove('is-drag-over');
+          }
+        });
+
+        card.addEventListener('drop', (ev) => {
+          ev?.preventDefault?.();
+          const sourceId = draggedId || ev?.dataTransfer?.getData?.('text/plain') || '';
+          draggedId = null;
+          clearDragClasses();
+          if (sourceId && sourceId !== p.id) {
+            ctx.onReorderProviders(sourceId, p.id);
+          }
+        });
+
+        card.addEventListener('dragend', () => {
+          draggedId = null;
+          clearDragClasses();
+        });
       }
 
       container.appendChild(card);
@@ -382,8 +568,12 @@
     }
   }
 
-  const target = typeof window !== 'undefined' ? window : globalThis;
   target.AiUsageCards = {
+    PROVIDER_ORDER_STORAGE_KEY,
+    loadProviderOrder,
+    saveProviderOrder,
+    sortByProviderOrder,
+    reorderProviderIds,
     computeTimeRemainingPercent,
     computeTimeElapsedPercent,
     getPlanBadgeClass,

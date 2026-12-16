@@ -2,9 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getDataDir } from './cli-resolve.js';
-import { collectAntigravity } from './collectors/antigravity.js';
-import { collectClaude } from './collectors/claude.js';
-import { collectCodex } from './collectors/codex.js';
+import { loadConfig, resolveProviderEnabled, sortByProviderOrder } from './config.js';
+import { createNotInstalledResult, getProviderPlugins } from './providers/registry.js';
 import { createProviderResult } from './schema.js';
 import { saveSnapshotAndHistory, writeFileAtomic } from './store.js';
 
@@ -28,26 +27,57 @@ function appendSyncLog(dataDir, line) {
 }
 
 /**
- * Collects quota data from all configured providers and persists snapshot + history.
- * @param {{ dataDir?: string, quiet?: boolean, forceClaude?: boolean }} [options]
+ * Collects quota data from enabled provider plugins and persists snapshot + history.
+ * @param {{ dataDir?: string, quiet?: boolean, forceClaude?: boolean, plugins?: Array<object> }} [options]
  * @returns {Promise<object>}
  */
-export async function runSync({ dataDir = getDataDir(), quiet = false, forceClaude = false } = {}) {
+export async function runSync({
+  dataDir = getDataDir(),
+  quiet = false,
+  forceClaude = false,
+  plugins = getProviderPlugins()
+} = {}) {
   const startedMs = Date.now();
-  const defs = [
-    { id: 'antigravity', name: 'Antigravity', fn: collectAntigravity },
-    { id: 'codex', name: 'Codex', fn: collectCodex },
-    { id: 'claude', name: 'Claude Code', fn: () => collectClaude({ dataDir, forceClaude }) }
-  ];
+  const rawPluginList = Array.isArray(plugins) ? plugins : [];
+  const config = loadConfig(dataDir, rawPluginList.map((p) => p.id));
+  const pluginList = sortByProviderOrder(rawPluginList, config.providerOrder);
 
-  const settled = await Promise.allSettled(defs.map((d) => d.fn()));
+  const evaluated = pluginList.map((plugin) => {
+    const installed = Boolean(plugin.detectInstalled?.());
+    const mode = config.providers[plugin.id] || 'auto';
+    const enabled = resolveProviderEnabled(mode, installed);
+    return { plugin, installed, mode, enabled };
+  });
+
+  const providerPlugins = evaluated.map(({ plugin, installed, mode, enabled }) => ({
+    id: plugin.id,
+    name: plugin.name,
+    subtitle: plugin.subtitle || '',
+    cliName: plugin.cliName || plugin.id,
+    webLink: plugin.webLink || null,
+    installed,
+    mode,
+    enabled
+  }));
+
+  const activeItems = evaluated.filter((item) => item.enabled);
+  const settled = await Promise.allSettled(
+    activeItems.map((item) => (
+      item.installed
+        ? item.plugin.collect({ dataDir, forceClaude })
+        : Promise.resolve(createNotInstalledResult(item.plugin))
+    ))
+  );
+
   const providers = settled.map((res, idx) => {
+    const { plugin } = activeItems[idx];
     if (res.status === 'fulfilled') {
       return res.value;
     }
     return createProviderResult({
-      id: defs[idx].id,
-      name: defs[idx].name,
+      id: plugin.id,
+      name: plugin.name,
+      subtitle: plugin.subtitle || '',
       status: 'error',
       statusMessage: res.reason?.message || 'Unbekannter Fehler beim Sync',
       fetchedAt: new Date().toISOString()
@@ -60,7 +90,9 @@ export async function runSync({ dataDir = getDataDir(), quiet = false, forceClau
     version: 1,
     generatedAt,
     syncDurationMs,
-    providers
+    providers,
+    providerPlugins,
+    config
   }, dataDir);
 
   const hasError = providers.some((p) => p.status === 'error');

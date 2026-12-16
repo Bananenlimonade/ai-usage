@@ -4,6 +4,7 @@ data/history.json
 data/claude-statusline.json
 data/claude-pty-usage.json
 data/models-history.json
+data/config.json
 data/server.pid
 data/sync.log
 data/*.tmp

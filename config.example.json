@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "providerOrder": [
+    "antigravity",
+    "codex",
+    "claude"
+  ],
+  "providers": {
+    "antigravity": "auto",
+    "codex": "auto",
+    "claude": "auto"
+  }
+}

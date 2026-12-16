@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { getDataDir, getProjectRoot, resolveClaude } from '../cli-resolve.js';
+import { getDataDir, getProjectRoot, isClaudeInstalled, resolveClaude } from '../cli-resolve.js';
 import { clamp, createBucket, createProviderResult, round1, slugify, toIsoFromEpoch } from '../schema.js';
 import { writeFileAtomic } from '../store.js';
 
@@ -613,7 +613,29 @@ function shouldReusePtyCache(ptyCache, forceClaude, nowMs) {
  * @param {{ dataDir?: string, forceClaude?: boolean }} [options]
  * @returns {Promise<object>}
  */
-export async function collectClaude({ dataDir = getDataDir(), forceClaude = false } = {}) {
+export async function collectClaude({
+  dataDir = getDataDir(),
+  forceClaude = false,
+  isInstalled = isClaudeInstalled
+} = {}) {
+  if (!isInstalled()) {
+    return createProviderResult({
+      id: 'claude',
+      name: 'Claude Code',
+      subtitle: 'Anthropic',
+      status: 'not_installed',
+      statusMessage: 'CLI "claude" nicht gefunden. Installiere sie oder stelle den Anbieter auf Auto/Aus.',
+      source: 'claude (not installed)',
+      fetchedAt: new Date().toISOString(),
+      planTier: null,
+      groups: [],
+      meta: {
+        cliName: 'claude',
+        installed: false
+      }
+    });
+  }
+
   let authStatus = null;
   try {
     const { stdout } = await execFileAsync(resolveClaude(), ['auth', 'status'], {

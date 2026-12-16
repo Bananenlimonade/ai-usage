@@ -304,11 +304,11 @@ html, body {
 
 .providers-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 16px;
 }
 
-@media (max-width: 980px) {
+@media (max-width: 640px) {
   .providers-grid {
     grid-template-columns: 1fr;
   }
@@ -320,6 +320,7 @@ html, body {
   border-radius: var(--radius);
   padding: 18px;
   box-shadow: var(--shadow);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
 }
 
 .card-header {
@@ -328,6 +329,45 @@ html, body {
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 14px;
+}
+
+.card-draggable .card-header {
+  cursor: grab;
+}
+
+.card-draggable .card-header:active {
+  cursor: grabbing;
+}
+
+.card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.card-drag-handle {
+  color: var(--text-faint);
+  opacity: 0.45;
+  font-size: 0.92rem;
+  line-height: 1;
+  user-select: none;
+  cursor: grab;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.card-draggable:hover .card-drag-handle {
+  opacity: 0.9;
+  color: var(--text-muted);
+}
+
+.card.is-dragging {
+  opacity: 0.48;
+  transform: scale(0.985);
+}
+
+.card.is-drag-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow);
 }
 
 .card-title {
@@ -747,4 +787,70 @@ html, body {
 
 .is-hidden {
   display: none !important;
+}
+
+.panel-hint {
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.providers-config-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.provider-config-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+}
+
+.provider-config-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.provider-config-cli {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.provider-config-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.provider-order-btns .seg-btn {
+  padding: 5px 8px;
+  min-width: 28px;
+}
+
+.provider-config-controls .seg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-inline {
+  margin-top: 12px;
 }

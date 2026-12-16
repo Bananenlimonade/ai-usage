@@ -122,15 +122,29 @@ export async function collectAntigravity() {
     }
     return parseAntigravityUsage(parsed, fetchedAt);
   } catch (err) {
+    if (err?.code === 'ENOENT') {
+      return createProviderResult({
+        id: 'antigravity',
+        name: 'Antigravity',
+        subtitle: 'Google AI',
+        status: 'not_installed',
+        statusMessage: 'CLI "agy" nicht gefunden. Installiere sie oder stelle den Anbieter auf Auto/Aus.',
+        source: 'agy (not installed)',
+        fetchedAt,
+        planTier: null,
+        groups: [],
+        meta: { cliName: 'agy', installed: false }
+      });
+    }
     return createProviderResult({
       id: 'antigravity',
       name: 'Antigravity',
-      subtitle: 'Google AI Pro',
+      subtitle: 'Google AI',
       status: 'error',
       statusMessage: err?.message || 'Fehler beim Auslesen von agy usage --json',
       source: 'agy usage --json',
       fetchedAt,
-      planTier: 'Google AI Pro',
+      planTier: null,
       groups: []
     });
   }

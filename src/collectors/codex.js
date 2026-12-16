@@ -296,12 +296,29 @@ export async function collectCodex() {
     const { rateLimitsResult, modelsResult } = await readCodexViaRpc(15000);
     return parseCodexRateLimits(rateLimitsResult, fetchedAt, modelsResult);
   } catch (err) {
+    const msg = err?.message || '';
+    const isMissingCli = err?.code === 'ENOENT' ||
+      /not recognized|nicht gefunden|command not found|entweder falsch geschrieben|cannot find/i.test(msg);
+    if (isMissingCli) {
+      return createProviderResult({
+        id: 'codex',
+        name: 'Codex',
+        subtitle: 'OpenAI',
+        status: 'not_installed',
+        statusMessage: 'CLI "codex" nicht gefunden. Installiere sie oder stelle den Anbieter auf Auto/Aus.',
+        source: 'codex (not installed)',
+        fetchedAt,
+        planTier: null,
+        groups: [],
+        meta: { cliName: 'codex', installed: false }
+      });
+    }
     return createProviderResult({
       id: 'codex',
       name: 'Codex',
       subtitle: 'OpenAI',
       status: 'error',
-      statusMessage: err?.message || 'Fehler beim Auslesen von Codex CLI',
+      statusMessage: msg || 'Fehler beim Auslesen von Codex CLI',
       source: 'codex app-server (account/rateLimits/read)',
       fetchedAt,
       planTier: null,

@@ -57,6 +57,16 @@ npm run task:remove    # Remove scheduled task
 
 > **Model availability tracking:** Discovered models and timestamps (`firstSeenAt`, `lastSeenAt`, `removedAt`) are logged locally in `data/models-history.json` and displayed both on model tags and inside the **Removed models** panel.
 
+## Providers & Plugins (`data/config.json`)
+
+Each CLI provider runs as a self-contained plugin registered in `src/providers/registry.js` with three modes:
+
+- **`auto` (default):** Automatically active when the CLI (`agy`, `codex`, `claude`) is detected locally; uninstalled CLIs stay cleanly hidden instead of showing errors.
+- **`enabled` (`On`):** Always included — if the CLI is missing, the card cleanly shows **Not installed** rather than a crash banner.
+- **`disabled` (`Off`):** Skipped during syncs and hidden from cards & charts (without deleting historical data).
+
+You can toggle providers anytime via the **Providers** button in the Live Server dashboard UI (`POST /api/config`), or copy `config.example.json` to `data/config.json` in static mode. You can also reorder provider cards directly via **drag & drop** (or using the `↑` / `↓` buttons inside **Providers**), persisted in both `data/config.json` (`providerOrder`) and browser storage. To add another AI tool, append a plugin entry implementing `detectInstalled()` and `collect()` in `src/providers/registry.js`.
+
 ## Tests
 
 ```bash

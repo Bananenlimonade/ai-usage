@@ -3,7 +3,9 @@ import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getDataDir, getProjectRoot } from './cli-resolve.js';
-import { loadSnapshot } from './store.js';
+import { loadConfig, resolveProviderEnabled, saveConfig, sortByProviderOrder } from './config.js';
+import { getProviderPlugins } from './providers/registry.js';
+import { loadSnapshot, writeSnapshotOnly } from './store.js';
 import { runSync } from './sync.js';
 
 const MIME_TYPES = {
@@ -80,21 +82,95 @@ function sendFile(res, filePath, cacheControl = 'no-cache') {
 }
 
 /**
+ * Reads and parses a size-capped JSON request body.
+ * @param {http.IncomingMessage} req
+ * @param {number} [maxBytes=16384]
+ * @returns {Promise<unknown>}
+ */
+function readJsonBody(req, maxBytes = 16384) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+
+    req.on('data', (chunk) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > maxBytes) {
+        settled = true;
+        const err = new Error('Request-Body zu groß');
+        err.statusCode = 413;
+        reject(err);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      try {
+        const text = Buffer.concat(chunks).toString('utf8').trim();
+        resolve(text ? JSON.parse(text) : {});
+      } catch {
+        const err = new Error('Ungültiges JSON im Request-Body');
+        err.statusCode = 400;
+        reject(err);
+      }
+    });
+
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      err.statusCode = 400;
+      reject(err);
+    });
+  });
+}
+
+/**
  * Creates the optional localhost HTTP server for live browser refreshes.
  * @param {{ port?: number, dataDir?: string }} [options]
  * @returns {http.Server}
  */
-export function createServer({ port = Number(process.env.PORT) || 4310, dataDir = getDataDir() } = {}) {
+export function createServer({
+  port = Number(process.env.PORT) || 4310,
+  dataDir = getDataDir(),
+  plugins = getProviderPlugins()
+} = {}) {
   const dashboardDir = path.join(getProjectRoot(), 'dashboard');
+  const pluginList = Array.isArray(plugins) ? plugins : getProviderPlugins();
+  const pluginIds = pluginList.map((p) => p.id);
   let activeSyncPromise = null;
 
   const triggerSync = ({ forceClaude = false } = {}) => {
     if (!activeSyncPromise) {
-      activeSyncPromise = runSync({ dataDir, quiet: false, forceClaude }).finally(() => {
+      activeSyncPromise = runSync({ dataDir, quiet: false, forceClaude, plugins: pluginList }).finally(() => {
         activeSyncPromise = null;
       });
     }
     return activeSyncPromise;
+  };
+
+  const buildConfigPayload = () => {
+    const config = loadConfig(dataDir, pluginIds);
+    const orderedPlugins = sortByProviderOrder(pluginList, config.providerOrder);
+    const providerPlugins = orderedPlugins.map((plugin) => {
+      const installed = Boolean(plugin.detectInstalled?.());
+      const mode = config.providers[plugin.id] || 'auto';
+      return {
+        id: plugin.id,
+        name: plugin.name,
+        subtitle: plugin.subtitle || '',
+        cliName: plugin.cliName || plugin.id,
+        webLink: plugin.webLink || null,
+        installed,
+        mode,
+        enabled: resolveProviderEnabled(mode, installed)
+      };
+    });
+    return { config, providerPlugins };
   };
 
   const server = http.createServer(async (req, res) => {
@@ -116,6 +192,57 @@ export function createServer({ port = Number(process.env.PORT) || 4310, dataDir 
         sendJson(res, 200, snapshot);
       } catch (err) {
         sendJson(res, 500, { error: err?.message || 'Fehler beim Laden des Snapshots' });
+      }
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/config') {
+      try {
+        sendJson(res, 200, buildConfigPayload());
+      } catch (err) {
+        sendJson(res, 500, { error: err?.message || 'Fehler beim Laden der Konfiguration' });
+      }
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/config') {
+      try {
+        const body = await readJsonBody(req);
+        const hasProviders = Boolean(
+          body && typeof body === 'object' && body.providers &&
+          typeof body.providers === 'object' && !Array.isArray(body.providers)
+        );
+        const hasOrder = Boolean(
+          body && typeof body === 'object' && Array.isArray(body.providerOrder)
+        );
+        if (!hasProviders && !hasOrder) {
+          sendJson(res, 400, { error: 'Feld "providers" oder "providerOrder" erforderlich' });
+          return;
+        }
+        if (activeSyncPromise) {
+          try {
+            await activeSyncPromise;
+          } catch { /* ignore */ }
+        }
+        const savedConfig = saveConfig(body, dataDir, pluginIds);
+        if (!hasProviders) {
+          const existingSnapshot = loadSnapshot(dataDir);
+          if (existingSnapshot) {
+            existingSnapshot.providers = sortByProviderOrder(existingSnapshot.providers || [], savedConfig.providerOrder);
+            if (Array.isArray(existingSnapshot.providerPlugins)) {
+              existingSnapshot.providerPlugins = sortByProviderOrder(existingSnapshot.providerPlugins, savedConfig.providerOrder);
+            }
+            existingSnapshot.config = savedConfig;
+            writeSnapshotOnly(existingSnapshot, dataDir);
+            sendJson(res, 200, existingSnapshot);
+            return;
+          }
+        }
+        const snapshot = await triggerSync({ forceClaude: false });
+        sendJson(res, 200, snapshot);
+      } catch (err) {
+        const statusCode = err?.statusCode || 500;
+        sendJson(res, statusCode, { error: err?.message || 'Konfiguration konnte nicht gespeichert werden' });
       }
       return;
     }
