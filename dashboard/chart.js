@@ -93,34 +93,63 @@
     } catch { /* ignore */ }
   }
 
+  const CHART_FALLBACK_MESSAGES = {
+    chartEmptyNoData: 'Noch keine Verlaufsdaten aufgezeichnet.',
+    chartEmptyNoVisible: 'Keine sichtbaren Messpunkte in diesem Zeitraum.',
+    chartAriaLabel: 'Quota-Verlaufsdiagramm',
+    chartSinglePointNote: 'Erst 1 Messpunkt vorhanden – alle 5 Minuten kommt automatisch ein neuer Punkt hinzu.'
+  };
+
+  function resolveChartI18n(i18n) {
+    if (i18n && typeof i18n.t === 'function') {
+      return {
+        locale: i18n.locale || 'de-DE',
+        t: (key) => i18n.t(key),
+        localizeBucketLabel: (label) => (
+          typeof i18n.localizeBucketLabel === 'function' ? i18n.localizeBucketLabel(label) : String(label || '')
+        )
+      };
+    }
+    return {
+      locale: 'de-DE',
+      t: (key) => CHART_FALLBACK_MESSAGES[key] || key,
+      localizeBucketLabel: (label) => String(label || '')
+    };
+  }
+
   /**
    * Formats a Unix epoch timestamp (seconds) for X-axis ticks.
    * @param {number} epochSec
    * @param {string} range
+   * @param {string} [locale='de-DE']
    * @returns {string}
    */
-  function formatAxisTime(epochSec, range) {
+  function formatAxisTime(epochSec, range, locale = 'de-DE') {
     const d = new Date(epochSec * 1000);
     if (range === '24h') {
-      return d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+      return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
     }
-    return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+    return d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' });
   }
 
   /**
    * Maps persisted history series into display metadata and raw points.
    * @param {object|null|undefined} history
+   * @param {object|null|undefined} i18n
    * @returns {Array<object>}
    */
-  function mapSeriesEntries(history) {
+  function mapSeriesEntries(history, i18n) {
     const seriesMap = history?.series || {};
-    return Object.entries(seriesMap).map(([id, s], idx) => ({
-      id,
-      color: SERIES_COLORS[idx % SERIES_COLORS.length],
-      label: `${s.providerName} · ${s.groupName && s.groupName !== `${s.providerName} Limits` ? `${s.groupName} · ` : ''}${s.label}`,
-      shortLabel: `${s.providerName} (${s.label})`,
-      points: Array.isArray(s.points) ? s.points : []
-    }));
+    return Object.entries(seriesMap).map(([id, s], idx) => {
+      const bucketLabel = i18n?.localizeBucketLabel ? i18n.localizeBucketLabel(s.label) : s.label;
+      return {
+        id,
+        color: SERIES_COLORS[idx % SERIES_COLORS.length],
+        label: `${s.providerName} · ${s.groupName && s.groupName !== `${s.providerName} Limits` ? `${s.groupName} · ` : ''}${bucketLabel}`,
+        shortLabel: `${s.providerName} (${bucketLabel})`,
+        points: Array.isArray(s.points) ? s.points : []
+      };
+    });
   }
 
   /**
@@ -148,7 +177,7 @@
   /**
    * Renders horizontal gridlines, Y-axis labels, and 5 X-axis time ticks.
    */
-  function renderAxesAndGrid(svg, { xMin, xMax, activeRange, xScale, yScale, svgEl }) {
+  function renderAxesAndGrid(svg, { xMin, xMax, activeRange, xScale, yScale, svgEl, locale }) {
     for (const tick of Y_TICKS) {
       const y = yScale(tick);
       svg.appendChild(svgEl('line', {
@@ -183,7 +212,7 @@
         'fill-opacity': '0.55',
         'font-size': '11'
       });
-      txt.textContent = formatAxisTime(ts, activeRange);
+      txt.textContent = formatAxisTime(ts, activeRange, locale);
       svg.appendChild(txt);
     }
   }
@@ -230,7 +259,8 @@
     xScale,
     yScale,
     el,
-    svgEl
+    svgEl,
+    locale
   }) {
     const overlay = svgEl('rect', {
       x: pad.left,
@@ -289,7 +319,7 @@
 
       tooltip.replaceChildren(
         el('div', { className: 'tooltip-time' },
-          new Date(bestTs * 1000).toLocaleString('de-DE', {
+          new Date(bestTs * 1000).toLocaleString(locale, {
             day: '2-digit',
             month: '2-digit',
             hour: '2-digit',
@@ -340,15 +370,17 @@
     hiddenSeries,
     onToggleSeries,
     el,
-    svgEl
+    svgEl,
+    i18n
   }) {
     legendEl.replaceChildren();
     chartWrapEl.replaceChildren();
 
-    const entries = mapSeriesEntries(history);
+    const chartI18n = resolveChartI18n(i18n);
+    const entries = mapSeriesEntries(history, chartI18n);
     if (entries.length === 0) {
       chartWrapEl.appendChild(
-        el('div', { className: 'chart-empty' }, 'Noch keine Verlaufsdaten aufgezeichnet.')
+        el('div', { className: 'chart-empty' }, chartI18n.t('chartEmptyNoData'))
       );
       return;
     }
@@ -370,7 +402,7 @@
 
     if (visible.length === 0) {
       chartWrapEl.appendChild(
-        el('div', { className: 'chart-empty' }, 'Keine sichtbaren Messpunkte in diesem Zeitraum.')
+        el('div', { className: 'chart-empty' }, chartI18n.t('chartEmptyNoVisible'))
       );
       return;
     }
@@ -402,10 +434,10 @@
       viewBox: `0 0 ${W} ${H}`,
       class: 'chart-svg',
       role: 'img',
-      'aria-label': 'Quota-Verlaufsdiagramm'
+      'aria-label': chartI18n.t('chartAriaLabel')
     });
 
-    renderAxesAndGrid(svg, { xMin, xMax, activeRange, xScale, yScale, svgEl });
+    renderAxesAndGrid(svg, { xMin, xMax, activeRange, xScale, yScale, svgEl, locale: chartI18n.locale });
 
     const flatFull = [];
     const activeSeries = [];
@@ -453,7 +485,8 @@
       xScale,
       yScale,
       el,
-      svgEl
+      svgEl,
+      locale: chartI18n.locale
     });
 
     chartWrapEl.appendChild(svg);
@@ -461,9 +494,7 @@
 
     if (maxPointCount <= 1) {
       chartWrapEl.appendChild(
-        el('p', { className: 'chart-note' },
-          'Erst 1 Messpunkt vorhanden – alle 5 Minuten kommt automatisch ein neuer Punkt hinzu.'
-        )
+        el('p', { className: 'chart-note' }, chartI18n.t('chartSinglePointNote'))
       );
     }
   }

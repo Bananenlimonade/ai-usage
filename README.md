@@ -1,55 +1,61 @@
-# AI Usage Dashboard (Lokal & Serverless)
+# AI Usage Dashboard (Local & Serverless)
 
-Schlankes lokales Dashboard zur schnellen Übersicht über den Kontingent-Verbrauch (Prozent verbraucht, Fortschrittsbalken mit Zeitverlauf-Marker, Reset-Countdown & Verlauf) für:
+A lightweight local dashboard to check remaining quotas and consumption across your AI subscriptions at a glance — 100% local on your machine with no cloud hosting required:
 
 - **Antigravity (Google AI Pro)** via `agy usage --json`
-- **Codex (OpenAI)** via `codex app-server --listen stdio://` (`account/rateLimits/read`)
-- **Claude Code (Anthropic)** via stillen Hintergrund-Abruf von `/usage` über Windows ConPTY (`scripts/claude-usage-pty.ps1`) + `claude auth status`
+- **Codex (OpenAI)** via `codex app-server --listen stdio://` (`account/rateLimits/read` + `model/list`)
+- **Claude Code (Anthropic)** via silent background `/usage` + `/model` probing over Windows ConPTY (`scripts/claude-usage-pty.ps1`) and `claude auth status`
 
-Alle Daten bleiben vollständig lokal auf deinem Rechner.
+## Features
 
-## Schnellstart
+- **Claude-style consumption bars (`% used`)** with elapsed-time pace markers (`on pace` vs `burning faster than elapsed time`) and live reset countdowns
+- **Tier-colored plan badges** (`Free`, `Plus`, `Pro`, `Max`/`Ultra`, `Team`/`Enterprise`) plus direct links to each provider's web usage page
+- **Quota history chart (`% remaining`)** over `24h`, `7d`, and `30d` with persistent series visibility and timeframe selection (`localStorage`)
+- **Available & removed model tracking** in `data/models-history.json` (`firstSeenAt`, `lastSeenAt`, `removedAt`, `reappearedAt`)
+- **Automatic browser language detection** (`English` / `German`) with an in-app `EN`/`DE` toggle and Dark/Light theme switcher
+
+## Quick Start
 
 ```bash
-# 1. Einmalig Ordner-Vertrauen für Claude Code bestätigen (falls noch nicht geschehen)
-cd <pfad-zum-projekt>
+# 1. Confirm folder trust once for Claude Code (if not already done)
+cd <path-to-project>
 claude
-# Im Dialog "Yes, I trust this folder" wählen, danach mit /exit beenden
+# Select "Yes, I trust this folder", then exit with /exit
 
-# 2. Daten abrufen & Snapshot erzeugen
+# 2. Fetch current quotas and generate a snapshot
 npm run sync
 
-# 3. Dashboard im Browser öffnen (statisch über file://, oder automatisch Live-Server falls aktiv)
+# 3. Open dashboard in browser (file:// mode, or live server if running)
 npm run open
 ```
 
-### 1-Klick-Start (Browser + unsichtbarer Live-Server)
+### 1-Click Launcher (Browser + Hidden Live Server)
 
-Per Doppelklick auf `start-dashboard.bat` startet der Live-Server komplett unsichtbar im Hintergrund (ohne offenes CLI-Fenster) und öffnet direkt `http://127.0.0.1:4310` im Browser. Im Dashboard funktioniert dann auch der Button **„Jetzt aktualisieren“** für einen sofortigen Live-Sync.
+Double-clicking `start-dashboard.bat` starts the live server invisibly in the background (with no persistent console window) and opens `http://127.0.0.1:4310` in your default browser. When running in Live Server mode, clicking **Refresh now** triggers an immediate fresh sync across all providers.
 
-Zum Beenden des Hintergrund-Servers gibt es `stop-dashboard.bat` (oder `npm run stop`).
+To stop the background server cleanly, run `stop-dashboard.bat` (or `npm run stop`).
 
-Alternativ manuell im Terminal:
+Alternatively, run the server manually in a terminal:
 
 ```bash
 npm start
 ```
 
-Das Dashboard ist dann unter `http://127.0.0.1:4310` erreichbar.
+The dashboard is then served at `http://127.0.0.1:4310`.
 
-## Automatischer Hintergrund-Sync (alle 5 Minuten)
+## Automatic Background Sync (Every 5 Minutes)
 
-Unter Windows kann der Sync komplett unsichtbar (ohne aufblitzendes Konsolenfenster via `wscript.exe`) über die Aufgabenplanung eingerichtet werden:
+On Windows, you can register a completely silent scheduled background sync (no flashing console window via `wscript.exe`):
 
 ```bash
-npm run task:install   # Task "AI-Usage-Dashboard-Sync" alle 5 Minuten anlegen
-npm run task:status    # Task-Status prüfen
-npm run task:remove    # Task wieder entfernen
+npm run task:install   # Register Task Scheduler job "AI-Usage-Dashboard-Sync" every 5 min
+npm run task:status    # Check scheduled task status
+npm run task:remove    # Remove scheduled task
 ```
 
-> **Hinweis zu Claude Code:** Im 5-Minuten-Hintergrund-Sync nutzt der Claude-Abruf ein 15-Minuten-Cooldown (bei Rate-Limit 30 Minuten), um Anthropic-Limits nicht unnötig zu belasten. Bei einem manuellen `npm run sync` oder dem Refresh-Button im Live-Server wird Claude sofort frisch abgefragt. Falls Claude im Terminal-CLI genutzt wird, lässt sich optional weiterhin `npm run claude:setup` aktivieren.
+> **Note on Claude Code:** During 5-minute background syncs, the Claude probe uses a 15-minute cooldown (30-minute backoff on rate limits) to avoid hammering Anthropic endpoints. Running `npm run sync` manually or clicking **Refresh now** in Live Server mode probes Claude immediately. If you also use Claude directly in the terminal CLI, `npm run claude:setup` remains available as an optional `statusLine` hook.
 
-> **Modell-Verfügbarkeit:** Alle entdeckten Modelle samt `firstSeenAt`, `lastSeenAt` und eventuellem `removedAt` werden lokal in `data/models-history.json` protokolliert (sichtbar direkt an jedem Modell-Badge sowie im Menü **„Entfernte Modelle“**).
+> **Model availability tracking:** Discovered models and timestamps (`firstSeenAt`, `lastSeenAt`, `removedAt`) are logged locally in `data/models-history.json` and displayed both on model tags and inside the **Removed models** panel.
 
 ## Tests
 

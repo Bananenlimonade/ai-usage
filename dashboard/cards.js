@@ -1,4 +1,38 @@
 (() => {
+  const FALLBACK_MESSAGES = {
+    modelTooltipFirstSeen: 'Erstmals gesehen: {dt}',
+    modelTooltipLastSeen: 'Zuletzt gesehen: {dt}',
+    modelTooltipReappeared: 'Wieder verfügbar seit: {dt}',
+    modelSince: '· seit {date}',
+    pctUsed: '{pct}% verbraucht',
+    paceOnTrack: 'im Soll',
+    paceBehind: 'höherer Verbrauch als Zeitverlauf',
+    paceTooltip: 'Verbraucht: {used}% · Zeit verstrichen: {elapsed}% ({status})',
+    inlineRemovedSummary: 'Nicht mehr verfügbar ({count})',
+    inlineRemovedTooltip: 'Erstmals: {first} · Zuletzt: {last} · Weg seit: {removed}',
+    inlineRemovedRow: 'Erstmals {first} · Zuletzt {last} · Weg seit {removed}',
+    creditsLabel: 'Credits: {val}',
+    creditsUnlimited: 'Unbegrenzt',
+    capturedLabel: 'Stand: {clock}',
+    availableModelsHeading: 'Verfügbare Modelle'
+  };
+
+  function resolveI18n(ctx) {
+    if (ctx?.i18n && typeof ctx.i18n.t === 'function') {
+      return ctx.i18n;
+    }
+    return {
+      t: (key, params) => {
+        const tmpl = FALLBACK_MESSAGES[key] || key;
+        if (!params) return tmpl;
+        return tmpl.replace(/\{(\w+)\}/g, (_, k) => (params[k] !== undefined ? String(params[k]) : `{${k}}`));
+      },
+      localizeBucketLabel: (s) => String(s || ''),
+      localizeDescription: (s) => (s || null),
+      localizeStatusMessage: (s) => (s || null)
+    };
+  }
+
   /**
    * Computes percentage of the rate-limit window remaining until reset.
    * @param {string|null|undefined} resetsAt
@@ -54,18 +88,19 @@
   function renderModelTags(models, providerCatalog, ctx) {
     if (!Array.isArray(models) || models.length === 0) return null;
     const { el, formatShortDate, formatFullDateTime } = ctx;
+    const { t } = resolveI18n(ctx);
     return el('div', { className: 'model-tags' },
       ...models.map((m) => {
         const entry = providerCatalog?.[m];
         const tooltipParts = [];
         if (entry?.firstSeenAt) {
-          tooltipParts.push(`Erstmals gesehen: ${formatFullDateTime(entry.firstSeenAt)}`);
+          tooltipParts.push(t('modelTooltipFirstSeen', { dt: formatFullDateTime(entry.firstSeenAt) }));
         }
         if (entry?.lastSeenAt) {
-          tooltipParts.push(`Zuletzt gesehen: ${formatFullDateTime(entry.lastSeenAt)}`);
+          tooltipParts.push(t('modelTooltipLastSeen', { dt: formatFullDateTime(entry.lastSeenAt) }));
         }
         if (entry?.reappearedAt) {
-          tooltipParts.push(`Wieder verfügbar seit: ${formatFullDateTime(entry.reappearedAt)}`);
+          tooltipParts.push(t('modelTooltipReappeared', { dt: formatFullDateTime(entry.reappearedAt) }));
         }
 
         return el('span', {
@@ -74,7 +109,7 @@
         },
         m,
         entry?.firstSeenAt
-          ? el('span', { className: 'model-since' }, `· seit ${formatShortDate(entry.firstSeenAt)}`)
+          ? el('span', { className: 'model-since' }, t('modelSince', { date: formatShortDate(entry.firstSeenAt) }))
           : null);
       })
     );
@@ -88,23 +123,26 @@
    */
   function renderBucketRow(bucket, ctx) {
     const { el, getTone, formatCountdown, formatResetClock } = ctx;
+    const i18n = resolveI18n(ctx);
     const usedPct = resolveUsedPercent(bucket);
     const tone = getTone(usedPct);
-    const pctText = `${usedPct}% verbraucht`;
+    const pctText = i18n.t('pctUsed', { pct: usedPct });
     const resetClock = formatResetClock(bucket.resetsAt);
+    const bucketLabel = i18n.localizeBucketLabel(bucket.label);
+    const bucketDesc = i18n.localizeDescription(bucket.description);
 
     const timeElapsedPct = !bucket.isExpired
       ? computeTimeElapsedPercent(bucket.resetsAt, bucket.windowMinutes)
       : null;
     const showPace = timeElapsedPct !== null && timeElapsedPct > 0 && timeElapsedPct < 100;
     const paceStatus = showPace
-      ? (usedPct <= timeElapsedPct ? 'im Soll' : 'höherer Verbrauch als Zeitverlauf')
+      ? i18n.t(usedPct <= timeElapsedPct ? 'paceOnTrack' : 'paceBehind')
       : null;
 
     const progressTrack = el('div', {
       className: 'progress-track',
       title: showPace
-        ? `Verbraucht: ${usedPct}% · Zeit verstrichen: ${timeElapsedPct}% (${paceStatus})`
+        ? i18n.t('paceTooltip', { used: usedPct, elapsed: timeElapsedPct, status: paceStatus })
         : null
     },
     el('div', { className: 'progress-clip' },
@@ -124,13 +162,13 @@
 
     return el('div', { className: 'bucket-row' },
       el('div', { className: 'bucket-top' },
-        el('span', { className: 'bucket-label' }, bucket.label),
+        el('span', { className: 'bucket-label' }, bucketLabel),
         el('span', { className: `bucket-pct tone-${tone}` }, pctText)
       ),
       progressTrack,
       el('div', { className: 'bucket-meta' },
         el('span', { 'data-reset-at': bucket.resetsAt || '' }, formatCountdown(bucket.resetsAt)),
-        el('span', {}, resetClock || (bucket.description || ''))
+        el('span', {}, resetClock || (bucketDesc || ''))
       )
     );
   }
@@ -144,11 +182,13 @@
    */
   function renderGroupBlock(group, providerCatalog, ctx) {
     const { el } = ctx;
+    const i18n = resolveI18n(ctx);
     const hasModels = Array.isArray(group.models) && group.models.length > 0;
+    const groupDesc = i18n.localizeDescription(group.description);
     const groupEl = el('div', { className: 'group-block' },
       el('div', { className: 'group-header' },
         el('div', { className: 'group-name' }, group.name),
-        !hasModels && group.description ? el('div', { className: 'group-desc' }, group.description) : null
+        !hasModels && groupDesc ? el('div', { className: 'group-desc' }, groupDesc) : null
       )
     );
 
@@ -175,6 +215,7 @@
    */
   function renderRemovedInline(providerCatalog, ctx) {
     const { el, formatShortDate, formatFullDateTime } = ctx;
+    const { t } = resolveI18n(ctx);
     const removedEntries = Object.values(providerCatalog || {})
       .filter((e) => e && e.status === 'removed')
       .sort((a, b) => (Date.parse(b.removedAt) || 0) - (Date.parse(a.removedAt) || 0));
@@ -182,15 +223,23 @@
     if (removedEntries.length === 0) return null;
 
     return el('details', { className: 'removed-inline' },
-      el('summary', {}, `Nicht mehr verfügbar (${removedEntries.length})`),
+      el('summary', {}, t('inlineRemovedSummary', { count: removedEntries.length })),
       el('div', { className: 'removed-inline-list' },
         ...removedEntries.map((entry) =>
           el('div', {
             className: 'removed-inline-item',
-            title: `Erstmals: ${formatFullDateTime(entry.firstSeenAt)} · Zuletzt: ${formatFullDateTime(entry.lastSeenAt)} · Weg seit: ${formatFullDateTime(entry.removedAt)}`
+            title: t('inlineRemovedTooltip', {
+              first: formatFullDateTime(entry.firstSeenAt),
+              last: formatFullDateTime(entry.lastSeenAt),
+              removed: formatFullDateTime(entry.removedAt)
+            })
           },
           el('strong', {}, entry.name),
-          el('span', {}, `Erstmals ${formatShortDate(entry.firstSeenAt)} · Zuletzt ${formatShortDate(entry.lastSeenAt)} · Weg seit ${formatShortDate(entry.removedAt)}`))
+          el('span', {}, t('inlineRemovedRow', {
+            first: formatShortDate(entry.firstSeenAt),
+            last: formatShortDate(entry.lastSeenAt),
+            removed: formatShortDate(entry.removedAt)
+          })))
         )
       )
     );
@@ -204,14 +253,15 @@
    */
   function renderCardFooter(provider, ctx) {
     const { el, formatResetClock, providerWebLinks } = ctx;
+    const { t } = resolveI18n(ctx);
     const footerNodes = [];
 
     if (provider.id === 'codex' && provider.meta?.credits?.hasCredits) {
-      const bal = provider.meta.credits.unlimited ? 'Unbegrenzt' : `$${provider.meta.credits.balance}`;
-      footerNodes.push(el('span', {}, `Credits: ${bal}`));
+      const bal = provider.meta.credits.unlimited ? t('creditsUnlimited') : `$${provider.meta.credits.balance}`;
+      footerNodes.push(el('span', {}, t('creditsLabel', { val: bal })));
     }
     if (provider.id === 'claude' && provider.meta?.capturedAt) {
-      footerNodes.push(el('span', {}, `Stand: ${formatResetClock(provider.meta.capturedAt)}`));
+      footerNodes.push(el('span', {}, t('capturedLabel', { clock: formatResetClock(provider.meta.capturedAt) })));
     }
     const webLink = providerWebLinks?.[provider.id];
     if (webLink) {
@@ -236,6 +286,7 @@
    */
   function renderProviders(container, providers, modelsCatalog, ctx) {
     const { el, renderStatusBadge } = ctx;
+    const i18n = resolveI18n(ctx);
     container.replaceChildren();
 
     for (const p of providers || []) {
@@ -258,7 +309,7 @@
           : p.status === 'stale'
             ? 'banner banner-warn'
             : 'banner banner-muted';
-        card.appendChild(el('div', { className: bannerClass }, p.statusMessage));
+        card.appendChild(el('div', { className: bannerClass }, i18n.localizeStatusMessage(p.statusMessage)));
       }
 
       for (const group of p.groups || []) {
@@ -269,7 +320,7 @@
         card.appendChild(
           el('div', { className: 'group-block' },
             el('div', { className: 'group-header' },
-              el('div', { className: 'group-name' }, 'Verfügbare Modelle'),
+              el('div', { className: 'group-name' }, i18n.t('availableModelsHeading')),
               renderModelTags(p.meta.availableModels, providerCatalog, ctx)
             )
           )

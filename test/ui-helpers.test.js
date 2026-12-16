@@ -9,6 +9,7 @@ const __filename = fileURLToPath(import.meta.url);
 const PROJECT_ROOT = path.resolve(path.dirname(__filename), '..');
 const CARDS_PATH = path.join(PROJECT_ROOT, 'dashboard', 'cards.js');
 const CHART_PATH = path.join(PROJECT_ROOT, 'dashboard', 'chart.js');
+const I18N_PATH = path.join(PROJECT_ROOT, 'dashboard', 'i18n.js');
 
 function loadCardsModule(extraSandbox = {}) {
   const code = fs.readFileSync(CARDS_PATH, 'utf8');
@@ -28,6 +29,16 @@ function loadChartModule(extraSandbox = {}) {
   };
   vm.runInNewContext(code, sandbox);
   return sandbox.window.AiUsageChart;
+}
+
+function loadI18nModule(extraSandbox = {}) {
+  const code = fs.readFileSync(I18N_PATH, 'utf8');
+  const sandbox = {
+    window: {},
+    ...extraSandbox
+  };
+  vm.runInNewContext(code, sandbox);
+  return sandbox.window.AiUsageI18n;
 }
 
 class FakeTextNode {
@@ -618,4 +629,193 @@ test('renderHistoryChart excludes restored hiddenSeries paths and marks hidden l
   // Only the visible series renders a path; the hidden one is excluded
   const paths = chartWrapEl.querySelectorAll('path');
   assert.equal(paths.length, 1);
+});
+
+test('AiUsageI18n detects browser language, persists overrides safely, and translates labels', () => {
+  const mod = loadI18nModule();
+
+  assert.equal(mod.detectBrowserLang({ languages: ['de-DE', 'en-US'] }), 'de');
+  assert.equal(mod.detectBrowserLang({ languages: ['fr-FR', 'de-AT'] }), 'de');
+  assert.equal(mod.detectBrowserLang({ languages: ['en-GB', 'de-DE'] }), 'en');
+  assert.equal(mod.detectBrowserLang({ languages: ['ja-JP'] }), 'en');
+  assert.equal(mod.detectBrowserLang({ language: 'de' }), 'de');
+  assert.equal(mod.detectBrowserLang({ language: 'en-US' }), 'en');
+  assert.equal(mod.detectBrowserLang(null), 'en');
+
+  const storage = createMemoryStorage();
+  assert.equal(mod.resolveInitialLang({ storage, navigator: { languages: ['de-DE'] } }), 'de');
+
+  mod.saveLang('en', storage);
+  assert.equal(mod.resolveInitialLang({ storage, navigator: { languages: ['de-DE'] } }), 'en');
+
+  // Invalid language values are ignored and corrupt storage falls back to navigator
+  mod.saveLang('fr', storage);
+  assert.equal(mod.loadSavedLang(storage), 'en');
+  storage.setItem(mod.LANG_STORAGE_KEY, 'es');
+  assert.equal(mod.resolveInitialLang({ storage, navigator: { languages: ['de-DE'] } }), 'de');
+
+  const throwingStorage = {
+    getItem() { throw new Error('SecurityError'); },
+    setItem() { throw new Error('QuotaExceededError'); }
+  };
+  assert.doesNotThrow(() => mod.saveLang('de', throwingStorage));
+  assert.equal(mod.resolveInitialLang({ storage: throwingStorage, navigator: { language: 'en-US' } }), 'en');
+  assert.equal(mod.resolveInitialLang({ storage: null, navigator: { language: 'de-DE' } }), 'de');
+
+  assert.equal(mod.localizeBucketLabel('5-Stunden-Limit', 'en'), '5-hour limit');
+  assert.equal(mod.localizeBucketLabel('Wochen-Limit (7 Tage)', 'en'), 'Weekly limit (7 days)');
+  assert.equal(mod.localizeBucketLabel('Monats-Limit (30 Tage)', 'en'), 'Monthly limit (30 days)');
+  assert.equal(mod.localizeBucketLabel('5-Stunden-Limit', 'de'), '5-Stunden-Limit');
+
+  assert.equal(mod.localizeDescription('Modell: gpt-5-codex', 'en'), 'Model: gpt-5-codex');
+  assert.equal(
+    mod.localizeDescription('Zeitfenster seit letztem Sync abgelaufen (Reset erreicht)', 'en'),
+    'Window elapsed since last sync (reset reached)'
+  );
+  assert.equal(mod.localizeDescription('Modell: gpt-5-codex', 'de'), 'Modell: gpt-5-codex');
+});
+
+test('renderProviders and renderHistoryChart support English i18n translator', () => {
+  const { createTranslator } = loadI18nModule();
+  const { renderProviders } = loadCardsModule();
+  const { renderHistoryChart } = loadChartModule();
+
+  const enI18n = createTranslator('en');
+  const el = createFakeEl();
+  const svgEl = createFakeSvgEl();
+  const ctx = {
+    ...createTestCtx(el),
+    i18n: enI18n
+  };
+
+  const container = new FakeElement('section');
+  const halfwayIso = new Date(Date.now() + 150 * 60000).toISOString();
+  const providers = [
+    {
+      id: 'antigravity',
+      name: 'Antigravity',
+      subtitle: 'Google AI Pro',
+      status: 'ok',
+      planTier: 'Google AI Pro',
+      groups: [
+        {
+          id: 'gemini',
+          name: 'Gemini Models',
+          models: ['Gemini 4 Neon'],
+          buckets: [
+            {
+              id: 'b1',
+              label: '5-Stunden-Limit',
+              windowMinutes: 300,
+              remainingPercent: 70,
+              resetsAt: halfwayIso,
+              isExpired: false
+            },
+            {
+              id: 'b2',
+              label: 'Wochen-Limit (7 Tage)',
+              windowMinutes: 300,
+              remainingPercent: 20,
+              resetsAt: halfwayIso,
+              isExpired: false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      id: 'codex',
+      name: 'Codex',
+      source: 'codex-cli',
+      status: 'ok',
+      statusMessage: 'Keine aktiven Rate-Limit-Fenster gemeldet.',
+      groups: [],
+      meta: {
+        credits: { hasCredits: true, unlimited: true },
+        availableModels: ['GPT-6-Luna']
+      }
+    }
+  ];
+
+  const modelsCatalog = {
+    providers: {
+      antigravity: {
+        'Gemini 4 Neon': {
+          name: 'Gemini 4 Neon',
+          status: 'active',
+          firstSeenAt: '2026-12-01T10:00:00.000Z',
+          lastSeenAt: '2026-12-16T00:00:00.000Z'
+        },
+        'Old Model': {
+          name: 'Old Model',
+          status: 'removed',
+          firstSeenAt: '2026-11-01T10:00:00.000Z',
+          lastSeenAt: '2026-12-01T10:00:00.000Z',
+          removedAt: '2026-12-02T10:00:00.000Z'
+        }
+      }
+    }
+  };
+
+  renderProviders(container, providers, modelsCatalog, ctx);
+  const agCard = container.children[0];
+  const labels = agCard.querySelectorAll('.bucket-label');
+  assert.equal(labels[0].textContent, '5-hour limit');
+  assert.equal(labels[1].textContent, 'Weekly limit (7 days)');
+
+  const pcts = agCard.querySelectorAll('.bucket-pct');
+  assert.equal(pcts[0].textContent, '30% used');
+  assert.equal(pcts[1].textContent, '80% used');
+
+  const tracks = agCard.querySelectorAll('.progress-track');
+  assert.match(tracks[0].getAttribute('title'), /^Used: 30% · Time elapsed: 50% \(on pace\)$/);
+  assert.match(tracks[1].getAttribute('title'), /^Used: 80% · Time elapsed: 50% \(burning faster than elapsed time\)$/);
+
+  const tag = agCard.querySelectorAll('.model-tag')[0];
+  assert.match(tag.getAttribute('title'), /First seen:/);
+  assert.match(tag.textContent, /· since 2026-12-01/);
+  assert.equal(agCard.querySelectorAll('summary')[0].textContent, 'No longer available (1)');
+
+  const codexCard = container.children[1];
+  assert.equal(codexCard.querySelectorAll('.banner-muted')[0].textContent, 'No active rate-limit windows reported.');
+  assert.equal(codexCard.querySelectorAll('.group-name')[0].textContent, 'Available models');
+  assert.match(codexCard.querySelectorAll('.card-footer')[0].textContent, /Credits: Unlimited/);
+
+  const legendEl = new FakeElement('div');
+  const chartWrapEl = new FakeElement('div');
+  renderHistoryChart({
+    legendEl,
+    chartWrapEl,
+    history: { series: {} },
+    activeRange: '24h',
+    hiddenSeries: new Set(),
+    onToggleSeries: () => {},
+    el,
+    svgEl,
+    i18n: enI18n
+  });
+  assert.equal(chartWrapEl.querySelectorAll('.chart-empty')[0].textContent, 'No history data recorded yet.');
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  renderHistoryChart({
+    legendEl,
+    chartWrapEl,
+    history: {
+      series: {
+        s1: {
+          providerName: 'Antigravity',
+          groupName: 'Gemini Models',
+          label: '5-Stunden-Limit',
+          points: [[nowSec - 300, 80], [nowSec - 60, 70]]
+        }
+      }
+    },
+    activeRange: '24h',
+    hiddenSeries: new Set(),
+    onToggleSeries: () => {},
+    el,
+    svgEl,
+    i18n: enI18n
+  });
+  assert.match(legendEl.querySelectorAll('.legend-chip')[0].textContent, /5-hour limit/);
 });

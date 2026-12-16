@@ -28,6 +28,9 @@
         <button id="theme-btn" class="btn btn-ghost" type="button" aria-label="Farbschema wechseln">
           Hell
         </button>
+        <button id="lang-btn" class="btn btn-ghost" type="button" aria-label="Sprache wechseln">
+          EN
+        </button>
       </div>
     </header>
 
@@ -39,7 +42,7 @@
       <section id="removed-models-panel" class="panel is-hidden" aria-label="Nicht mehr verfügbare Modelle">
         <div class="panel-header">
           <div>
-            <h2>Nicht mehr verfügbare Modelle</h2>
+            <h2 id="removed-models-title">Nicht mehr verfügbare Modelle</h2>
             <p id="removed-models-subtitle" class="panel-sub"></p>
           </div>
           <div id="removed-filter-tabs" class="segmented" role="tablist" aria-label="Anbieter-Filter"></div>
@@ -50,7 +53,7 @@
       <section id="history-panel" class="panel">
         <div class="panel-header">
           <div>
-            <h2>Quota-Verlauf (% übrig)</h2>
+            <h2 id="history-title">Quota-Verlauf (% übrig)</h2>
             <p id="history-subtitle" class="panel-sub">Verlauf über gespeicherte Sync-Zeitpunkte</p>
           </div>
           <div id="range-tabs" class="segmented" role="tablist" aria-label="Zeitraum">
@@ -70,6 +73,7 @@
   </div>
 
   <script src="../data/snapshot.js"></script>
+  <script src="./i18n.js"></script>
   <script src="./cards.js"></script>
   <script src="./chart.js"></script>
   <script src="./app.js"></script>
