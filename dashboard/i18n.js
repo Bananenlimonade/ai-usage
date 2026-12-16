@@ -101,7 +101,14 @@
       openProvidersBtn: 'Anbieter konfigurieren',
       cardDragHint: 'Ziehen zum Umsortieren',
       moveUpLabel: 'Nach oben',
-      moveDownLabel: 'Nach unten'
+      moveDownLabel: 'Nach unten',
+      notifyBtnOn: 'Meldungen: An',
+      notifyBtnOff: 'Meldungen: Aus',
+      notifyBtnTitle: 'Benachrichtigung bei Limit-Reset ein-/ausschalten',
+      notifyBlockedHint: 'Browser-Meldungen blockiert – Hinweise erscheinen stattdessen im Dashboard.',
+      notifyResetTitle: 'Limit zurückgesetzt',
+      notifyResetBody: '{provider} · {label} ist wieder verfügbar.',
+      toastDismiss: 'Schließen'
     },
     en: {
       pageTitleEmpty: 'AI Usage Dashboard',
@@ -197,7 +204,14 @@
       openProvidersBtn: 'Configure providers',
       cardDragHint: 'Drag to reorder',
       moveUpLabel: 'Move up',
-      moveDownLabel: 'Move down'
+      moveDownLabel: 'Move down',
+      notifyBtnOn: 'Alerts: On',
+      notifyBtnOff: 'Alerts: Off',
+      notifyBtnTitle: 'Toggle quota reset notifications',
+      notifyBlockedHint: 'Browser notifications blocked — alerts appear inside the dashboard instead.',
+      notifyResetTitle: 'Quota limit reset',
+      notifyResetBody: '{provider} · {label} is available again.',
+      toastDismiss: 'Dismiss'
     }
   };
 

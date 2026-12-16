@@ -10,6 +10,10 @@
     claude: { href: 'https://claude.ai/settings/usage', label: 'claude.ai/settings/usage ↗' }
   };
 
+  const SILENT_POLL_MIN_GAP_MS = 5000;
+  const pageOpenedMs = Date.now();
+  const notifiedResetKeys = new Set();
+
   let currentSnapshot = null;
   let activeLang = window.AiUsageI18n?.resolveInitialLang?.() || 'de';
   let i18n = window.AiUsageI18n?.createTranslator?.(activeLang) || {
@@ -23,6 +27,8 @@
   let activeRange = window.AiUsageChart?.loadActiveRange?.() || '24h';
   const hiddenSeries = window.AiUsageChart?.loadHiddenSeries?.() || new Set();
   let savedLocalOrder = window.AiUsageCards?.loadProviderOrder?.() || [];
+  let notificationsEnabled = window.AiUsageNotifications?.loadNotificationsEnabled?.() || false;
+  let lastSilentPollMs = 0;
   let isRefreshing = false;
   let isSavingConfig = false;
   let providersPanelOpen = false;
@@ -35,6 +41,7 @@
     refreshBtn: document.getElementById('refresh-btn'),
     providersBtn: document.getElementById('providers-btn'),
     removedModelsBtn: document.getElementById('removed-models-btn'),
+    notifyBtn: document.getElementById('notify-btn'),
     themeBtn: document.getElementById('theme-btn'),
     langBtn: document.getElementById('lang-btn'),
     summaryStrip: document.getElementById('summary-strip'),
@@ -54,7 +61,8 @@
     historySubtitle: document.getElementById('history-subtitle'),
     historyLegend: document.getElementById('history-legend'),
     historyChartWrap: document.getElementById('history-chart-wrap'),
-    footerInfo: document.getElementById('footer-info')
+    footerInfo: document.getElementById('footer-info'),
+    toastStack: document.getElementById('toast-stack')
   };
 
   function el(tag, attrs = {}, ...children) {
@@ -219,6 +227,49 @@
     setRefreshLoading(false);
   }
 
+  function syncNotifyBtnUi() {
+    if (!dom.notifyBtn) return;
+    dom.notifyBtn.textContent = i18n.t(notificationsEnabled ? 'notifyBtnOn' : 'notifyBtnOff');
+    dom.notifyBtn.setAttribute('aria-pressed', String(notificationsEnabled));
+    dom.notifyBtn.setAttribute('title', i18n.t('notifyBtnTitle'));
+    dom.notifyBtn.classList.toggle('btn-notify-on', notificationsEnabled);
+  }
+
+  function showToast(title, body) {
+    if (!dom.toastStack) return;
+    const item = el('div', { className: 'toast-item', role: 'status' },
+      el('div', { className: 'toast-content' },
+        el('div', { className: 'toast-title' }, title),
+        body ? el('div', { className: 'toast-body' }, body) : null
+      ),
+      el('button', {
+        type: 'button',
+        className: 'toast-close',
+        'aria-label': i18n.t('toastDismiss'),
+        onClick: () => item.remove()
+      }, '×')
+    );
+    dom.toastStack.appendChild(item);
+    setTimeout(() => {
+      item.remove();
+    }, 10000);
+  }
+
+  function emitResetNotifications(events) {
+    if (!notificationsEnabled || !Array.isArray(events) || events.length === 0) return;
+    for (const ev of events) {
+      const title = i18n.t('notifyResetTitle');
+      const label = i18n.localizeBucketLabel(ev.label);
+      const body = i18n.t('notifyResetBody', { provider: ev.providerName, label });
+      showToast(title, body);
+      if (typeof Notification === 'function' && Notification.permission === 'granted') {
+        try {
+          new Notification(title, { body, tag: ev.key });
+        } catch { /* ignore notification dispatch errors */ }
+      }
+    }
+  }
+
   function applyStaticTranslations() {
     document.documentElement.lang = activeLang;
 
@@ -227,6 +278,8 @@
       dom.langBtn.setAttribute('title', i18n.t('langToggleTitle'));
       dom.langBtn.setAttribute('aria-label', i18n.t('langToggleAriaLabel'));
     }
+
+    syncNotifyBtnUi();
 
     const currentTheme = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
     dom.themeBtn.textContent = currentTheme === 'dark' ? i18n.t('themeToLight') : i18n.t('themeToDark');
@@ -668,6 +721,7 @@
       renderEmptyState();
       return;
     }
+    const prevSnapshot = currentSnapshot;
     currentSnapshot = snapshot;
     const effectiveOrder = getEffectiveProviderOrder(snapshot);
     const orderedProviders = applySortOrder(snapshot.providers, effectiveOrder);
@@ -718,6 +772,12 @@
     renderProvidersConfigMenu(orderedPlugins);
     renderRemovedModelsMenu(orderedProviders, snapshot.modelsCatalog);
     renderHistory(snapshot.history);
+
+    if (prevSnapshot && window.AiUsageNotifications?.detectResetEvents) {
+      emitResetNotifications(
+        window.AiUsageNotifications.detectResetEvents(prevSnapshot, snapshot, notifiedResetKeys)
+      );
+    }
   }
 
   function reloadStaticScript() {
@@ -751,8 +811,14 @@
     }
   }
 
-  async function pollSilent() {
+  async function pollSilent({ force = false } = {}) {
     if (isRefreshing) return;
+    const nowMs = Date.now();
+    if (!force && nowMs - lastSilentPollMs < SILENT_POLL_MIN_GAP_MS) {
+      return;
+    }
+    lastSilentPollMs = nowMs;
+
     if (IS_FILE_MODE) {
       reloadStaticScript();
       return;
@@ -760,7 +826,13 @@
     try {
       const res = await fetch('/api/snapshot', { cache: 'no-store' });
       if (res.ok) {
-        renderSnapshot(await res.json());
+        const data = await res.json();
+        const changed = window.AiUsageNotifications?.hasSnapshotChanged
+          ? window.AiUsageNotifications.hasSnapshotChanged(currentSnapshot, data)
+          : true;
+        if (changed) {
+          renderSnapshot(data);
+        }
       }
     } catch { /* ignore transient poll failure */ }
   }
@@ -775,6 +847,17 @@
     }
     window.AiUsageCards?.updatePaceMarkers?.(dom.providersGrid);
 
+    if (currentSnapshot && notificationsEnabled && window.AiUsageNotifications?.detectTimerReachedEvents) {
+      emitResetNotifications(
+        window.AiUsageNotifications.detectTimerReachedEvents(
+          currentSnapshot,
+          Date.now(),
+          notifiedResetKeys,
+          pageOpenedMs
+        )
+      );
+    }
+
     const genIso = dom.syncStatus.getAttribute('data-generated-at');
     if (genIso && currentSnapshot) {
       dom.syncStatus.textContent = i18n.t('syncStatus', {
@@ -785,7 +868,12 @@
   }
 
   window.__onAiUsageSnapshot = (data) => {
-    renderSnapshot(data);
+    const changed = window.AiUsageNotifications?.hasSnapshotChanged
+      ? window.AiUsageNotifications.hasSnapshotChanged(currentSnapshot, data)
+      : true;
+    if (changed) {
+      renderSnapshot(data);
+    }
   };
 
   initTheme();
@@ -802,6 +890,27 @@
         renderSnapshot(currentSnapshot);
       } else {
         renderEmptyState();
+      }
+    });
+  }
+
+  if (dom.notifyBtn) {
+    dom.notifyBtn.addEventListener('click', async () => {
+      notificationsEnabled = !notificationsEnabled;
+      window.AiUsageNotifications?.saveNotificationsEnabled?.(notificationsEnabled);
+      syncNotifyBtnUi();
+
+      if (notificationsEnabled && typeof Notification === 'function') {
+        if (Notification.permission === 'default') {
+          try {
+            const perm = await Notification.requestPermission();
+            if (perm === 'denied') {
+              showToast(i18n.t('notifyBtnOn'), i18n.t('notifyBlockedHint'));
+            }
+          } catch { /* ignore */ }
+        } else if (Notification.permission === 'denied') {
+          showToast(i18n.t('notifyBtnOn'), i18n.t('notifyBlockedHint'));
+        }
       }
     });
   }
@@ -840,9 +949,14 @@
     const chart = window.AiUsageChart;
     const cards = window.AiUsageCards;
     const i18nMod = window.AiUsageI18n;
+    const notifyMod = window.AiUsageNotifications;
     let shouldRenderHistory = false;
     let shouldRenderAll = false;
 
+    if (notifyMod && (ev.key === notifyMod.NOTIFICATIONS_STORAGE_KEY || ev.key === null)) {
+      notificationsEnabled = notifyMod.loadNotificationsEnabled();
+      syncNotifyBtnUi();
+    }
     if (i18nMod && (ev.key === i18nMod.LANG_STORAGE_KEY || ev.key === null)) {
       const nextLang = i18nMod.resolveInitialLang();
       if (nextLang !== activeLang) {
@@ -884,14 +998,23 @@
     }
   });
 
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      pollSilent();
+    }
+  });
+  window.addEventListener('focus', () => {
+    pollSilent();
+  });
+
   if (window.__AI_USAGE_SNAPSHOT__) {
     renderSnapshot(window.__AI_USAGE_SNAPSHOT__);
   } else if (!IS_FILE_MODE) {
-    pollSilent();
+    pollSilent({ force: true });
   } else {
     renderEmptyState();
   }
 
   setInterval(tickCountdowns, 1000);
-  setInterval(pollSilent, 60000);
+  setInterval(() => pollSilent({ force: true }), 60000);
 })();

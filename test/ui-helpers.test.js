@@ -10,6 +10,7 @@ const PROJECT_ROOT = path.resolve(path.dirname(__filename), '..');
 const CARDS_PATH = path.join(PROJECT_ROOT, 'dashboard', 'cards.js');
 const CHART_PATH = path.join(PROJECT_ROOT, 'dashboard', 'chart.js');
 const I18N_PATH = path.join(PROJECT_ROOT, 'dashboard', 'i18n.js');
+const NOTIFICATIONS_PATH = path.join(PROJECT_ROOT, 'dashboard', 'notifications.js');
 
 function loadCardsModule(extraSandbox = {}) {
   const code = fs.readFileSync(CARDS_PATH, 'utf8');
@@ -39,6 +40,16 @@ function loadI18nModule(extraSandbox = {}) {
   };
   vm.runInNewContext(code, sandbox);
   return sandbox.window.AiUsageI18n;
+}
+
+function loadNotificationsModule(extraSandbox = {}) {
+  const code = fs.readFileSync(NOTIFICATIONS_PATH, 'utf8');
+  const sandbox = {
+    window: {},
+    ...extraSandbox
+  };
+  vm.runInNewContext(code, sandbox);
+  return sandbox.window.AiUsageNotifications;
 }
 
 class FakeTextNode {
@@ -973,4 +984,95 @@ test('AiUsageCards persists providerOrder and supports drag-and-drop card reorde
   assert.deepEqual(reorderCalls, [['codex', 'antigravity']]);
   assert.equal(cards[0].hasClass('is-drag-over'), false);
   assert.equal(cards[1].hasClass('is-dragging'), false);
+});
+
+test('AiUsageNotifications persists opt-in toggle, detects snapshot/timer resets with deduplication, and detects snapshot changes', () => {
+  const notify = loadNotificationsModule();
+
+  // Preference storage & resilience
+  const storage = createMemoryStorage();
+  assert.equal(notify.loadNotificationsEnabled(storage), false);
+  notify.saveNotificationsEnabled(true, storage);
+  assert.equal(notify.loadNotificationsEnabled(storage), true);
+  notify.saveNotificationsEnabled(false, storage);
+  assert.equal(notify.loadNotificationsEnabled(storage), false);
+  assert.equal(notify.loadNotificationsEnabled(null), false);
+
+  const throwingStorage = {
+    getItem() { throw new Error('SecurityError'); },
+    setItem() { throw new Error('QuotaExceededError'); }
+  };
+  assert.doesNotThrow(() => notify.saveNotificationsEnabled(true, throwingStorage));
+  assert.equal(notify.loadNotificationsEnabled(throwingStorage), false);
+
+  const makeSnap = ({ generatedAt, used5h, resets5h = '2026-12-16T12:00:00.000Z', usedWeekly = 20, order = ['claude'] }) => ({
+    generatedAt,
+    config: { version: 1, providerOrder: order, providers: {} },
+    providers: [
+      {
+        id: 'claude',
+        name: 'Claude Code',
+        groups: [
+          {
+            id: 'limits',
+            buckets: [
+              { id: 'claude:five_hour', label: '5-Stunden-Limit', usedPercent: used5h, remainingPercent: 100 - used5h, resetsAt: resets5h, isExpired: false },
+              { id: 'claude:seven_day', label: 'Wochen-Limit (7 Tage)', usedPercent: usedWeekly, remainingPercent: 100 - usedWeekly, resetsAt: '2026-12-20T12:00:00.000Z', isExpired: false }
+            ]
+          }
+        ]
+      }
+    ]
+  });
+
+  // Initial load never fires notifications
+  const snapHigh = makeSnap({ generatedAt: '2026-12-16T10:55:00.000Z', used5h: 85 });
+  const notified = new Set();
+  assert.equal(notify.detectResetEvents(null, snapHigh, notified).length, 0);
+
+  // Drop from >= 50% to <= 15% emits reset event; minor 20% -> 0% does NOT
+  const snapReset = makeSnap({
+    generatedAt: '2026-12-16T11:05:00.000Z',
+    used5h: 0,
+    resets5h: '2026-12-16T17:00:00.000Z',
+    usedWeekly: 0
+  });
+  const resetEvents = notify.detectResetEvents(snapHigh, snapReset, notified);
+  assert.equal(resetEvents.length, 1);
+  assert.equal(resetEvents[0].bucketId, 'claude:five_hour');
+  assert.equal(resetEvents[0].providerName, 'Claude Code');
+  assert.equal(resetEvents[0].type, 'reset');
+
+  // Repeating identical transition must be deduplicated
+  assert.equal(notify.detectResetEvents(snapHigh, snapReset, notified).length, 0);
+
+  // Timer crossing after baselineMs notifies once and deduplicates subsequent snapshot reset
+  const timerKeys = new Set();
+  const baselineMs = Date.parse('2026-12-16T10:50:00.000Z');
+  const beforeResetMs = Date.parse('2026-12-16T11:59:59.000Z');
+  const atResetMs = Date.parse('2026-12-16T12:00:01.000Z');
+
+  assert.equal(notify.detectTimerReachedEvents(snapHigh, beforeResetMs, timerKeys, baselineMs).length, 0);
+  const timerEvents = notify.detectTimerReachedEvents(snapHigh, atResetMs, timerKeys, baselineMs);
+  assert.equal(timerEvents.length, 1);
+  assert.equal(timerEvents[0].type, 'timer_reset');
+  assert.equal(timerEvents[0].bucketId, 'claude:five_hour');
+
+  // Must ignore buckets already expired before baselineMs
+  assert.equal(
+    notify.detectTimerReachedEvents(snapHigh, atResetMs, new Set(), Date.parse('2026-12-16T12:00:00.000Z')).length,
+    0
+  );
+
+  // Subsequent snapshot reset for the same bucket|resetsAt shares key and does NOT double-fire
+  assert.equal(notify.detectResetEvents(snapHigh, snapReset, timerKeys).length, 0);
+
+  // Snapshot change detection avoids redundant renders while catching timestamp or order changes
+  assert.equal(notify.hasSnapshotChanged(null, snapHigh), true);
+  assert.equal(notify.hasSnapshotChanged(snapHigh, makeSnap({ generatedAt: '2026-12-16T10:55:00.000Z', used5h: 85 })), false);
+  assert.equal(notify.hasSnapshotChanged(snapHigh, snapReset), true);
+  assert.equal(
+    notify.hasSnapshotChanged(snapHigh, makeSnap({ generatedAt: '2026-12-16T10:55:00.000Z', used5h: 85, order: ['codex', 'claude'] })),
+    true
+  );
 });

@@ -28,6 +28,9 @@
         <button id="removed-models-btn" class="btn btn-ghost" type="button" aria-expanded="false">
           Entfernte Modelle (0)
         </button>
+        <button id="notify-btn" class="btn btn-ghost" type="button" aria-pressed="false">
+          Meldungen: Aus
+        </button>
         <button id="theme-btn" class="btn btn-ghost" type="button" aria-label="Farbschema wechseln">
           Hell
         </button>
@@ -84,10 +87,12 @@
     <footer class="footer">
       <span id="footer-info">Lokal · Keine Cloud-Speicherung</span>
     </footer>
+    <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   </div>
 
   <script src="../data/snapshot.js"></script>
   <script src="./i18n.js"></script>
+  <script src="./notifications.js"></script>
   <script src="./cards.js"></script>
   <script src="./chart.js"></script>
   <script src="./app.js"></script>

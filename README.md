@@ -19,6 +19,7 @@ A lightweight local dashboard to check remaining quotas and consumption across y
 - **Quota history chart (`% remaining`)** over `24h`, `7d`, and `30d` with persistent series visibility and timeframe selection (`localStorage`)
 - **Available & removed model tracking** in `data/models-history.json` (`firstSeenAt`, `lastSeenAt`, `removedAt`, `reappearedAt`)
 - **Automatic browser language detection** (`English` / `German`) with an in-app `EN`/`DE` toggle and Dark/Light theme switcher
+- **Live tab-focus sync & opt-in reset alerts** (auto-refreshes silently when switching back to the tab and optionally notifies on quota resets)
 
 ## Quick Start
 
