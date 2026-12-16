@@ -1,0 +1,20 @@
+{
+  "name": "ai-usage",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local serverless AI usage quota dashboard for Antigravity, Codex, and Claude Code",
+  "scripts": {
+    "sync": "node src/sync.js",
+    "start": "node src/server.js",
+    "stop": "node scripts/stop-server.mjs",
+    "open": "node scripts/open-dashboard.mjs",
+    "test": "node --test test/*.test.js",
+    "claude:setup": "node scripts/claude-setup.mjs",
+    "claude:status": "node scripts/claude-setup.mjs --status",
+    "claude:remove": "node scripts/claude-setup.mjs --remove",
+    "task:install": "node scripts/task-setup.mjs install",
+    "task:status": "node scripts/task-setup.mjs status",
+    "task:remove": "node scripts/task-setup.mjs remove"
+  }
+}

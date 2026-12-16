@@ -1,0 +1,11 @@
+data/snapshot.json
+data/snapshot.js
+data/history.json
+data/claude-statusline.json
+data/claude-pty-usage.json
+data/models-history.json
+data/server.pid
+data/sync.log
+data/*.tmp
+node_modules/
+.idea/workspace.xml
