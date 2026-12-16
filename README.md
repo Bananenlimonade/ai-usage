@@ -6,6 +6,12 @@ A lightweight local dashboard to check remaining quotas and consumption across y
 - **Codex (OpenAI)** via `codex app-server --listen stdio://` (`account/rateLimits/read` + `model/list`)
 - **Claude Code (Anthropic)** via silent background `/usage` + `/model` probing over Windows ConPTY (`scripts/claude-usage-pty.ps1`) and `claude auth status`
 
+## Requirements
+
+- **OS:** **Windows 10/11** is required for the 1-click hidden launchers (`start-dashboard.bat` / `stop-dashboard.bat`), Windows Task Scheduler sync (`npm run task:install`), and the Claude Code ConPTY probe (`scripts/claude-usage-pty.ps1`). *(Core live server, `npm run sync`, Antigravity, and Codex collectors also work on macOS/Linux.)*
+- **Runtime:** **Node.js 20+** (zero external npm dependencies).
+- **CLIs:** At least one supported CLI installed and signed in (`agy`, `codex`, or `claude`).
+
 ## Features
 
 - **Claude-style consumption bars (`% used`)** with elapsed-time pace markers (`on pace` vs `burning faster than elapsed time`) and live reset countdowns
@@ -72,3 +78,7 @@ You can toggle providers anytime via the **Providers** button in the Live Server
 ```bash
 npm test
 ```
+
+## License
+
+MIT — see [LICENSE](./LICENSE).

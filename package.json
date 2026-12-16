@@ -2,7 +2,11 @@
   "name": "ai-usage",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "description": "Local serverless AI usage quota dashboard for Antigravity, Codex, and Claude Code",
   "scripts": {
     "sync": "node src/sync.js",
