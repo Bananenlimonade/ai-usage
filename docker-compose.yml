@@ -1,0 +1,16 @@
+services:
+  ai-usage:
+    build: .
+    container_name: ai-usage
+    ports:
+      - "4310:4310"
+    volumes:
+      # On Unraid: /mnt/user/appdata/ai-usage:/config
+      - ./docker-config:/config
+    environment:
+      - TZ=Europe/Berlin
+      # On Unraid: set PUID=99 and PGID=100
+      - PUID=1000
+      - PGID=1000
+      - SYNC_INTERVAL_MINUTES=5
+    restart: unless-stopped

@@ -130,19 +130,36 @@ function readJsonBody(req, maxBytes = 16384) {
 }
 
 /**
- * Creates the optional localhost HTTP server for live browser refreshes.
- * @param {{ port?: number, dataDir?: string }} [options]
+ * Parses a positive background sync interval in minutes, returning 0 when disabled or invalid.
+ * @param {unknown} raw
+ * @returns {number}
+ */
+export function parseSyncIntervalMinutes(raw) {
+  if (typeof raw !== 'number' && typeof raw !== 'string') return 0;
+  if (typeof raw === 'string' && raw.trim() === '') return 0;
+  const parsed = typeof raw === 'number' ? raw : Number(raw.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  return parsed;
+}
+
+/**
+ * Creates the HTTP server for the live dashboard, API endpoints, and optional background sync.
+ * @param {{ port?: number, host?: string, dataDir?: string, plugins?: Array<object>, syncIntervalMinutes?: number }} [options]
  * @returns {http.Server}
  */
 export function createServer({
   port = Number(process.env.PORT) || 4310,
+  host = process.env.HOST || '127.0.0.1',
   dataDir = getDataDir(),
-  plugins = getProviderPlugins()
+  plugins = getProviderPlugins(),
+  syncIntervalMinutes = parseSyncIntervalMinutes(process.env.SYNC_INTERVAL_MINUTES)
 } = {}) {
   const dashboardDir = path.join(getProjectRoot(), 'dashboard');
   const pluginList = Array.isArray(plugins) ? plugins : getProviderPlugins();
   const pluginIds = pluginList.map((p) => p.id);
+  const normalizedSyncInterval = parseSyncIntervalMinutes(syncIntervalMinutes);
   let activeSyncPromise = null;
+  let syncTimer = null;
 
   const triggerSync = ({ forceClaude = false } = {}) => {
     if (!activeSyncPromise) {
@@ -179,7 +196,16 @@ export function createServer({
     const method = (req.method || 'GET').toUpperCase();
 
     if (method === 'GET' && pathname === '/api/health') {
-      sendJson(res, 200, { ok: true, mode: 'server', port, pid: process.pid });
+      const addr = server.address();
+      const listeningPort = addr && typeof addr === 'object' && Number.isInteger(addr.port) ? addr.port : port;
+      sendJson(res, 200, {
+        ok: true,
+        mode: 'server',
+        host,
+        port: listeningPort,
+        syncIntervalMinutes: normalizedSyncInterval,
+        pid: process.pid
+      });
       return;
     }
 
@@ -292,15 +318,41 @@ export function createServer({
     sendFile(res, resolved.filePath);
   });
 
+  if (normalizedSyncInterval > 0) {
+    const intervalMs = Math.max(50, Math.round(normalizedSyncInterval * 60_000));
+    server.on('listening', () => {
+      if (!loadSnapshot(dataDir)) {
+        triggerSync({ forceClaude: false }).catch(() => {});
+      }
+      if (syncTimer) {
+        clearInterval(syncTimer);
+      }
+      syncTimer = setInterval(() => {
+        if (!server.listening) return;
+        triggerSync({ forceClaude: false }).catch(() => {});
+      }, intervalMs);
+      syncTimer.unref();
+    });
+  }
+
+  server.on('close', () => {
+    if (syncTimer) {
+      clearInterval(syncTimer);
+      syncTimer = null;
+    }
+  });
+
   return server;
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (isMain) {
   const port = Number(process.env.PORT) || 4310;
+  const host = process.env.HOST || '127.0.0.1';
   const dataDir = getDataDir();
+  const syncIntervalMinutes = parseSyncIntervalMinutes(process.env.SYNC_INTERVAL_MINUTES);
   const pidPath = path.join(dataDir, 'server.pid');
-  const server = createServer({ port, dataDir });
+  const server = createServer({ port, host, dataDir, syncIntervalMinutes });
 
   const cleanupPid = () => {
     try {
@@ -327,11 +379,11 @@ if (isMain) {
     });
   }
 
-  server.listen(port, '127.0.0.1', () => {
+  server.listen(port, host, () => {
     try {
       fs.mkdirSync(dataDir, { recursive: true });
       fs.writeFileSync(pidPath, String(process.pid), 'utf8');
     } catch { /* ignore */ }
-    console.log(`AI Usage Server läuft auf http://127.0.0.1:${port}`);
+    console.log(`AI Usage Server läuft auf http://${host}:${port}${syncIntervalMinutes > 0 ? ` (Auto-Sync alle ${syncIntervalMinutes} Min)` : ''}`);
   });
 }

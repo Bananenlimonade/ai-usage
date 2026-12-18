@@ -111,14 +111,21 @@ export function findExecutableInPath(
 
 /**
  * Resolves the Antigravity CLI executable path.
+ * @param {{ platform?: string, homeDir?: string, localAppData?: string, pathEnv?: string, pathextEnv?: string }} [options]
  * @returns {string}
  */
-export function resolveAgy() {
-  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-  const candidates = process.platform === 'win32'
-    ? [path.join(localAppData, 'agy', 'bin', 'agy.exe')]
-    : [];
-  const inPath = findExecutableInPath(['agy']);
+export function resolveAgy({
+  platform = process.platform,
+  homeDir = os.homedir(),
+  localAppData = process.env.LOCALAPPDATA,
+  pathEnv = process.env.PATH,
+  pathextEnv = process.env.PATHEXT
+} = {}) {
+  const resolvedLocalAppData = localAppData || path.join(homeDir, 'AppData', 'Local');
+  const candidates = platform === 'win32'
+    ? [path.join(resolvedLocalAppData, 'agy', 'bin', 'agy.exe')]
+    : [path.join(homeDir, '.local', 'bin', 'agy')];
+  const inPath = findExecutableInPath(['agy'], { pathEnv, pathextEnv, platform });
   if (inPath) candidates.push(inPath);
   return resolveFirstExisting(candidates, 'agy');
 }

@@ -1,0 +1,11 @@
+.git
+.github
+.idea
+data
+docker-config
+node_modules
+*.bat
+scripts/*.vbs
+scripts/*.ps1
+test
+.DS_Store

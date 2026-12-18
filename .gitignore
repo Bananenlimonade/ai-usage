@@ -10,4 +10,5 @@ data/tray.pid
 data/sync.log
 data/*.tmp
 node_modules/
+docker-config/
 .idea/workspace.xml
