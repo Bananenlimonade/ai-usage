@@ -874,10 +874,14 @@ test('localizeStatusMessage and renderProviders render not_installed cleanly in 
   const { localizeStatusMessage, createTranslator } = loadI18nModule();
   const { renderProviders } = loadCardsModule();
 
-  const rawMsg = 'CLI "agy" nicht gefunden. Installiere sie oder stelle den Anbieter auf Auto/Aus.';
+  const rawMsg = 'CLI "agy" nicht gefunden. Installiere sie oder deaktiviere diesen Anbieter unter „Anbieter“.';
   assert.equal(
     localizeStatusMessage(rawMsg, 'en'),
-    'CLI "agy" not found. Install it or set this provider to Auto/Off.'
+    'CLI "agy" not found. Install it or disable this provider under "Providers".'
+  );
+  assert.equal(
+    localizeStatusMessage('CLI "agy" nicht gefunden. Installiere sie oder stelle den Anbieter auf Auto/Aus.', 'en'),
+    'CLI "agy" not found. Install it or disable this provider under "Providers".'
   );
   assert.equal(localizeStatusMessage(rawMsg, 'de'), rawMsg);
 
@@ -902,7 +906,7 @@ test('localizeStatusMessage and renderProviders render not_installed cleanly in 
   assert.equal(card.querySelectorAll('.banner-muted').length, 1);
   assert.equal(
     card.querySelectorAll('.banner-muted')[0].textContent,
-    'CLI "agy" not found. Install it or set this provider to Auto/Off.'
+    'CLI "agy" not found. Install it or disable this provider under "Providers".'
   );
   assert.equal(card.querySelectorAll('.pill-muted')[0].textContent, 'Not installed');
 });

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { getDataDir, getProjectRoot, isClaudeInstalled, resolveClaude } from '../cli-resolve.js';
+import { findExecutableInPath, getDataDir, getProjectRoot, isClaudeInstalled, resolveClaude } from '../cli-resolve.js';
 import { clamp, createBucket, createProviderResult, round1, slugify, toIsoFromEpoch } from '../schema.js';
 import { writeFileAtomic } from '../store.js';
 
@@ -549,36 +549,51 @@ export function parseClaudeData({
 }
 
 /**
- * Runs the hidden Windows ConPTY `/usage` probe script.
+ * Runs the hidden platform-specific PTY `/usage` probe script.
  * @returns {Promise<object>}
  */
 async function runClaudePtyProbe() {
-  const ptyScript = path.join(getProjectRoot(), 'scripts', 'claude-usage-pty.ps1');
-  const { stdout } = await execFileAsync(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      ptyScript,
-      '-ClaudePath',
-      resolveClaude(),
-      '-WorkDir',
-      getProjectRoot(),
-      '-TimeoutMs',
-      '18000'
-    ],
-    {
-      timeout: 25000,
-      windowsHide: true,
-      maxBuffer: 2 * 1024 * 1024
-    }
-  );
+  const projectRoot = getProjectRoot();
+  const claudePath = resolveClaude();
+  const isWin = process.platform === 'win32';
+  const command = isWin
+    ? 'powershell.exe'
+    : (findExecutableInPath(['python3', 'python']) || 'python3');
+  const args = isWin
+    ? [
+        '-NoProfile',
+        '-WindowStyle',
+        'Hidden',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        path.join(projectRoot, 'scripts', 'claude-usage-pty.ps1'),
+        '-ClaudePath',
+        claudePath,
+        '-WorkDir',
+        projectRoot,
+        '-TimeoutMs',
+        '18000'
+      ]
+    : [
+        path.join(projectRoot, 'scripts', 'claude-usage-pty.py'),
+        '--claude-path',
+        claudePath,
+        '--work-dir',
+        projectRoot,
+        '--timeout-ms',
+        '18000'
+      ];
+
+  const { stdout } = await execFileAsync(command, args, {
+    timeout: 25000,
+    windowsHide: true,
+    maxBuffer: 2 * 1024 * 1024
+  });
   const trimmed = stdout.trim();
   const jsonStart = trimmed.lastIndexOf('{');
   if (jsonStart === -1) {
-    throw new Error('Ungültige Antwort vom ConPTY-Runner');
+    throw new Error(`Ungültige Antwort vom ${isWin ? 'ConPTY' : 'PTY'}-Runner`);
   }
   return JSON.parse(trimmed.slice(jsonStart));
 }
@@ -624,7 +639,7 @@ export async function collectClaude({
       name: 'Claude Code',
       subtitle: 'Anthropic',
       status: 'not_installed',
-      statusMessage: 'CLI "claude" nicht gefunden. Installiere sie oder stelle den Anbieter auf Auto/Aus.',
+      statusMessage: 'CLI "claude" nicht gefunden. Installiere sie oder deaktiviere diesen Anbieter unter „Anbieter“.',
       source: 'claude (not installed)',
       fetchedAt: new Date().toISOString(),
       planTier: null,

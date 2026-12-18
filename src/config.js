@@ -3,35 +3,33 @@ import path from 'node:path';
 import { getDataDir } from './cli-resolve.js';
 import { writeFileAtomic } from './store.js';
 
-export const VALID_PROVIDER_MODES = ['auto', 'enabled', 'disabled'];
+export const VALID_PROVIDER_MODES = ['enabled', 'disabled'];
 
 /**
- * Normalizes a provider activation mode (`'auto' | 'enabled' | 'disabled'`).
- * Also accepts booleans (`true` -> `'enabled'`, `false` -> `'disabled'`).
+ * Normalizes a provider activation mode (`'enabled' | 'disabled'`).
+ * Accepts booleans (`true` -> `'enabled'`, `false` -> `'disabled'`), `'on'`/`'off'`,
+ * and treats legacy `'auto'` or unknown values as `'enabled'`.
  * @param {unknown} value
- * @returns {'auto'|'enabled'|'disabled'}
+ * @returns {'enabled'|'disabled'}
  */
 export function normalizeProviderMode(value) {
   if (value === true) return 'enabled';
   if (value === false) return 'disabled';
   const norm = String(value ?? '').trim().toLowerCase();
-  if (VALID_PROVIDER_MODES.includes(norm)) {
-    return norm;
+  if (norm === 'disabled' || norm === 'off') {
+    return 'disabled';
   }
-  return 'auto';
+  return 'enabled';
 }
 
 /**
- * Resolves whether a provider plugin should run and be shown given its mode and CLI install state.
- * @param {'auto'|'enabled'|'disabled'} mode
- * @param {boolean} isInstalled
+ * Resolves whether a provider plugin should run and be shown given its mode.
+ * @param {'enabled'|'disabled'|string} mode
+ * @param {boolean} [_isInstalled]
  * @returns {boolean}
  */
-export function resolveProviderEnabled(mode, isInstalled) {
-  const normalized = normalizeProviderMode(mode);
-  if (normalized === 'enabled') return true;
-  if (normalized === 'disabled') return false;
-  return Boolean(isInstalled);
+export function resolveProviderEnabled(mode, _isInstalled) {
+  return normalizeProviderMode(mode) === 'enabled';
 }
 
 /**
@@ -94,7 +92,7 @@ export function sortByProviderOrder(items, providerOrder) {
  * Loads provider configuration from `data/config.json`, filling defaults for unknown or missing keys.
  * @param {string} [dataDir]
  * @param {string[]} [providerIds]
- * @returns {{ version: number, providerOrder: string[], providers: Record<string, 'auto'|'enabled'|'disabled'> }}
+ * @returns {{ version: number, providerOrder: string[], providers: Record<string, 'enabled'|'disabled'> }}
  */
 export function loadConfig(dataDir = getDataDir(), providerIds = []) {
   const configPath = path.join(dataDir, 'config.json');
@@ -116,7 +114,7 @@ export function loadConfig(dataDir = getDataDir(), providerIds = []) {
   for (const id of ids) {
     providers[id] = Object.prototype.hasOwnProperty.call(rawProviders, id)
       ? normalizeProviderMode(rawProviders[id])
-      : 'auto';
+      : 'enabled';
   }
 
   const providerOrder = normalizeProviderOrder(raw?.providerOrder, ids);
@@ -133,7 +131,7 @@ export function loadConfig(dataDir = getDataDir(), providerIds = []) {
  * @param {{ providers?: Record<string, unknown>, providerOrder?: unknown }} partialOrFullConfig
  * @param {string} [dataDir]
  * @param {string[]} [providerIds]
- * @returns {{ version: number, providerOrder: string[], providers: Record<string, 'auto'|'enabled'|'disabled'> }}
+ * @returns {{ version: number, providerOrder: string[], providers: Record<string, 'enabled'|'disabled'> }}
  */
 export function saveConfig(partialOrFullConfig, dataDir = getDataDir(), providerIds = []) {
   const existing = loadConfig(dataDir, providerIds);

@@ -44,7 +44,7 @@ export async function runSync({
 
   const evaluated = pluginList.map((plugin) => {
     const installed = Boolean(plugin.detectInstalled?.());
-    const mode = config.providers[plugin.id] || 'auto';
+    const mode = config.providers[plugin.id] || 'enabled';
     const enabled = resolveProviderEnabled(mode, installed);
     return { plugin, installed, mode, enabled };
   });

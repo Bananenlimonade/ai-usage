@@ -1,13 +1,11 @@
 ﻿param(
-  [Parameter(Mandatory = $true)]
-  [string]$ClaudePath,
-  [Parameter(Mandatory = $true)]
-  [string]$WorkDir,
+  [string]$ClaudePath = '',
+  [string]$WorkDir = '',
   [int]$TimeoutMs = 18000
 )
 
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
 $code = @'
 using System;
@@ -29,11 +27,46 @@ public sealed class ClaudeUsagePtyResult {
 
 public static class ClaudeUsagePty {
     const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
+    const uint CREATE_SUSPENDED = 0x00000004;
     const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
+    const int STARTF_USESHOWWINDOW = 0x00000001;
     const int STARTF_USESTDHANDLES = 0x00000100;
+    const short SW_HIDE = 0;
+    const int JobObjectExtendedLimitInformation = 9;
+    const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
 
     [StructLayout(LayoutKind.Sequential)] struct COORD { public short X; public short Y; }
     [StructLayout(LayoutKind.Sequential)] struct SECURITY_ATTRIBUTES { public int nLength; public IntPtr lpSecurityDescriptor; public bool bInheritHandle; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct JOBOBJECT_BASIC_LIMIT_INFORMATION {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct IO_COUNTERS {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+        public IO_COUNTERS IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct STARTUPINFO {
         public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
@@ -58,7 +91,15 @@ public static class ClaudeUsagePty {
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern void DeleteProcThreadAttributeList(IntPtr lpAttributeList);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string lpName);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetInformationJobObject(IntPtr hJob, int JobObjectInfoClass, IntPtr lpJobObjectInfo, uint cbJobObjectInfoLength);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern bool CreateProcess(string lpApplicationName, string lpCommandLine, IntPtr lpProcessAttributes, IntPtr lpThreadAttributes, bool bInheritHandles, uint dwCreationFlags, IntPtr lpEnvironment, string lpCurrentDirectory, ref STARTUPINFOEX lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern uint ResumeThread(IntPtr hThread);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -88,6 +129,7 @@ public static class ClaudeUsagePty {
 
         SafeFileHandle inRead = null, inWrite = null, outRead = null, outWrite = null;
         IntPtr hPC = IntPtr.Zero;
+        IntPtr hJob = IntPtr.Zero;
         IntPtr attrList = IntPtr.Zero;
         var pi = new PROCESS_INFORMATION();
         bool hasProcess = false;
@@ -122,14 +164,36 @@ public static class ClaudeUsagePty {
 
             var si = new STARTUPINFOEX();
             si.StartupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));
-            si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            si.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+            si.StartupInfo.wShowWindow = SW_HIDE;
             si.lpAttributeList = attrList;
 
+            hJob = CreateJobObject(IntPtr.Zero, null);
+            if (hJob != IntPtr.Zero) {
+                var jobInfo = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+                jobInfo.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                int jobInfoSize = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
+                IntPtr jobInfoPtr = Marshal.AllocHGlobal(jobInfoSize);
+                try {
+                    Marshal.StructureToPtr(jobInfo, jobInfoPtr, false);
+                    if (!SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, jobInfoPtr, (uint)jobInfoSize)) {
+                        CloseHandle(hJob);
+                        hJob = IntPtr.Zero;
+                    }
+                } finally {
+                    Marshal.FreeHGlobal(jobInfoPtr);
+                }
+            }
+
             string cmdLine = "\"" + claudePath + "\" --safe-mode";
-            if (!CreateProcess(null, cmdLine, IntPtr.Zero, IntPtr.Zero, false, EXTENDED_STARTUPINFO_PRESENT, IntPtr.Zero, workDir, ref si, out pi)) {
+            if (!CreateProcess(null, cmdLine, IntPtr.Zero, IntPtr.Zero, false, EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED, IntPtr.Zero, workDir, ref si, out pi)) {
                 throw new Exception("CreateProcess failed err=" + Marshal.GetLastWin32Error());
             }
             hasProcess = true;
+            if (hJob != IntPtr.Zero) {
+                AssignProcessToJobObject(hJob, pi.hProcess);
+            }
+            ResumeThread(pi.hThread);
 
             reader = new FileStream(outRead, FileAccess.Read);
             writer = new FileStream(inWrite, FileAccess.Write);
@@ -259,6 +323,9 @@ public static class ClaudeUsagePty {
             if (hasProcess) {
                 try { TerminateProcess(pi.hProcess, 0); } catch {}
             }
+            if (hJob != IntPtr.Zero) {
+                try { CloseHandle(hJob); } catch {}
+            }
             if (hPC != IntPtr.Zero) {
                 try { ClosePseudoConsole(hPC); } catch {}
             }
@@ -290,6 +357,65 @@ public static class ClaudeUsagePty {
 }
 '@
 
-Add-Type -TypeDefinition $code
-$res = [ClaudeUsagePty]::Run($ClaudePath, $WorkDir, $TimeoutMs)
-$res | ConvertTo-Json -Depth 4 -Compress
+function Initialize-ClaudeUsagePtyType {
+  if ('ClaudeUsagePty' -as [type]) {
+    return
+  }
+
+  try {
+    $tempDir = [System.IO.Path]::GetTempPath()
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+      $bytes = [System.Text.Encoding]::UTF8.GetBytes($code)
+      $hashBytes = $sha.ComputeHash($bytes)
+    } finally {
+      $sha.Dispose()
+    }
+    $hex = -join ($hashBytes | ForEach-Object { $_.ToString('x2') })
+    $shortHash = $hex.Substring(0, 16)
+    $dllName = "ai-usage-claude-pty-$shortHash.dll"
+    $dllPath = Join-Path $tempDir $dllName
+
+    if (-not (Test-Path -LiteralPath $dllPath)) {
+      $tmpDll = Join-Path $tempDir ("$dllName.$PID.tmp.dll")
+      Add-Type -TypeDefinition $code -OutputAssembly $tmpDll -OutputType Library
+      try {
+        if (-not (Test-Path -LiteralPath $dllPath)) {
+          Move-Item -LiteralPath $tmpDll -Destination $dllPath -Force
+        } else {
+          Remove-Item -LiteralPath $tmpDll -Force -ErrorAction SilentlyContinue
+        }
+      } catch {
+        Remove-Item -LiteralPath $tmpDll -Force -ErrorAction SilentlyContinue
+      }
+
+      Get-ChildItem -LiteralPath $tempDir -Filter 'ai-usage-claude-pty-*.dll' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -ne $dllName } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+    }
+
+    if (Test-Path -LiteralPath $dllPath) {
+      Add-Type -Path $dllPath
+      if ('ClaudeUsagePty' -as [type]) {
+        return
+      }
+    }
+  } catch {
+    # Fall back to in-memory compilation when %TEMP% is unwritable or locked
+  }
+
+  Add-Type -TypeDefinition $code
+}
+
+Initialize-ClaudeUsagePtyType
+
+if ($MyInvocation.InvocationName -ne '.') {
+  if ([string]::IsNullOrWhiteSpace($ClaudePath)) {
+    throw 'ClaudePath is required.'
+  }
+  if ([string]::IsNullOrWhiteSpace($WorkDir)) {
+    throw 'WorkDir is required.'
+  }
+  $res = [ClaudeUsagePty]::Run($ClaudePath, $WorkDir, $TimeoutMs)
+  $res | ConvertTo-Json -Depth 4 -Compress
+}

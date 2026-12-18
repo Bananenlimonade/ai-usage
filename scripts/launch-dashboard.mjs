@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { getProjectRoot } from '../src/cli-resolve.js';
+import { openInBrowser } from '../src/open-url.js';
 
 const PORT = Number(process.env.PORT) || 4310;
 const DASH_URL = `http://127.0.0.1:${PORT}`;
@@ -17,18 +18,6 @@ async function isServerUp() {
   } catch {
     return false;
   }
-}
-
-/**
- * Opens the dashboard URL in the user's default Windows browser.
- */
-function openBrowser() {
-  const child = spawn('cmd.exe', ['/c', 'start', '', DASH_URL], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true
-  });
-  child.unref();
 }
 
 async function main() {
@@ -53,7 +42,7 @@ async function main() {
   }
 
   if (process.env.AI_USAGE_NO_BROWSER !== '1') {
-    openBrowser();
+    openInBrowser(DASH_URL);
   }
 }
 

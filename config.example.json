@@ -6,8 +6,8 @@
     "claude"
   ],
   "providers": {
-    "antigravity": "auto",
-    "codex": "auto",
-    "claude": "auto"
+    "antigravity": "enabled",
+    "codex": "enabled",
+    "claude": "enabled"
   }
 }

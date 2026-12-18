@@ -13,6 +13,8 @@
     "start": "node src/server.js",
     "stop": "node scripts/stop-server.mjs",
     "open": "node scripts/open-dashboard.mjs",
+    "tray": "wscript scripts/launch-tray-hidden.vbs",
+    "tray:stop": "node scripts/stop-tray.mjs",
     "test": "node --test test/*.test.js",
     "claude:setup": "node scripts/claude-setup.mjs",
     "claude:status": "node scripts/claude-setup.mjs --status",

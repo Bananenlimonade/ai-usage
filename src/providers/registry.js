@@ -72,7 +72,7 @@ export function createNotInstalledResult(plugin, fetchedAt = new Date().toISOStr
     name: plugin.name,
     subtitle: plugin.subtitle || '',
     status: 'not_installed',
-    statusMessage: `CLI "${cliName}" nicht gefunden. Installiere sie oder stelle den Anbieter auf Auto/Aus.`,
+    statusMessage: `CLI "${cliName}" nicht gefunden. Installiere sie oder deaktiviere diesen Anbieter unter „Anbieter“.`,
     source: `${cliName} (not installed)`,
     fetchedAt,
     planTier: null,

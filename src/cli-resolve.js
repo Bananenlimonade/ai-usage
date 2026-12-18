@@ -157,29 +157,118 @@ export function isClaudeInstalled() {
   return Boolean(findExecutableInPath(['claude']));
 }
 
+const CODEX_NATIVE_TARGETS = {
+  'win32:x64': { targetTriple: 'x86_64-pc-windows-msvc', pkgName: 'codex-win32-x64', exeName: 'codex.exe' },
+  'win32:arm64': { targetTriple: 'aarch64-pc-windows-msvc', pkgName: 'codex-win32-arm64', exeName: 'codex.exe' },
+  'darwin:x64': { targetTriple: 'x86_64-apple-darwin', pkgName: 'codex-darwin-x64', exeName: 'codex' },
+  'darwin:arm64': { targetTriple: 'aarch64-apple-darwin', pkgName: 'codex-darwin-arm64', exeName: 'codex' },
+  'linux:x64': { targetTriple: 'x86_64-unknown-linux-musl', pkgName: 'codex-linux-x64', exeName: 'codex' },
+  'linux:arm64': { targetTriple: 'aarch64-unknown-linux-musl', pkgName: 'codex-linux-arm64', exeName: 'codex' }
+};
+
+/**
+ * Locates the native Codex Rust binary directly so background probes avoid node/cmd wrappers
+ * that could spawn without `windowsHide: true` on Windows.
+ * @param {{ appData?: string, pathEnv?: string, pathextEnv?: string, platform?: string, arch?: string }} [options]
+ * @returns {string|null}
+ */
+export function resolveCodexNativeBinary({
+  appData,
+  pathEnv = process.env.PATH,
+  pathextEnv = process.env.PATHEXT,
+  platform = process.platform,
+  arch = process.arch
+} = {}) {
+  const inPath = findExecutableInPath(['codex'], { pathEnv, pathextEnv, platform });
+  if (platform === 'win32' && inPath && /\.exe$/i.test(inPath)) {
+    return inPath;
+  }
+
+  const target = CODEX_NATIVE_TARGETS[`${platform}:${arch}`];
+  if (!target) {
+    return null;
+  }
+
+  const nodeModulesRoots = [];
+  const seenRoots = new Set();
+  const addRoot = (rootDir) => {
+    if (!rootDir) return;
+    const resolved = path.resolve(rootDir);
+    const key = platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (!seenRoots.has(key)) {
+      seenRoots.add(key);
+      nodeModulesRoots.push(resolved);
+    }
+  };
+
+  if (platform === 'win32') {
+    const resolvedAppData = appData ?? process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming');
+    addRoot(path.join(resolvedAppData, 'npm', 'node_modules'));
+  }
+
+  if (inPath) {
+    const binDir = path.dirname(inPath);
+    addRoot(path.join(binDir, 'node_modules'));
+    addRoot(path.join(binDir, '..', 'lib', 'node_modules'));
+  }
+
+  const { targetTriple, pkgName, exeName } = target;
+  for (const root of nodeModulesRoots) {
+    const candidates = [
+      path.join(root, '@openai', 'codex', 'node_modules', '@openai', pkgName, 'vendor', targetTriple, 'bin', exeName),
+      path.join(root, '@openai', pkgName, 'vendor', targetTriple, 'bin', exeName),
+      path.join(root, '@openai', 'codex', 'vendor', targetTriple, 'bin', exeName)
+    ];
+    for (const candidate of candidates) {
+      if (isExistingFile(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  return null;
+}
+
 /**
  * Resolves the command and argument prefix for launching Codex CLI cleanly.
- * Prefers invoking codex.js directly via Node.js to avoid cmd.exe wrapper processes.
+ * Prefers the native binary directly, falling back to codex.js via Node.js or PATH.
+ * @param {{ appData?: string, pathEnv?: string, pathextEnv?: string, platform?: string, arch?: string, execPath?: string }} [options]
  * @returns {{ command: string, argsPrefix: string[] }}
  */
-export function resolveCodexLaunch() {
-  const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-  const codexJs = path.join(appData, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-  if (isExistingFile(codexJs)) {
+export function resolveCodexLaunch({
+  appData,
+  pathEnv = process.env.PATH,
+  pathextEnv = process.env.PATHEXT,
+  platform = process.platform,
+  arch = process.arch,
+  execPath = process.execPath
+} = {}) {
+  const nativeBinary = resolveCodexNativeBinary({ appData, pathEnv, pathextEnv, platform, arch });
+  if (nativeBinary) {
     return {
-      command: process.execPath,
-      argsPrefix: [codexJs]
-    };
-  }
-  if (process.platform !== 'win32') {
-    return {
-      command: findExecutableInPath(['codex']) || 'codex',
+      command: nativeBinary,
       argsPrefix: []
     };
   }
+
+  if (platform === 'win32') {
+    const resolvedAppData = appData ?? process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming');
+    const codexJs = path.join(resolvedAppData, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+    if (isExistingFile(codexJs)) {
+      return {
+        command: execPath,
+        argsPrefix: [codexJs]
+      };
+    }
+    return {
+      command: 'cmd.exe',
+      argsPrefix: ['/d', '/s', '/c', 'codex']
+    };
+  }
+
   return {
-    command: 'cmd.exe',
-    argsPrefix: ['/d', '/s', '/c', 'codex']
+    command: findExecutableInPath(['codex'], { pathEnv, pathextEnv, platform }) || 'codex',
+    argsPrefix: []
   };
 }
 
@@ -188,6 +277,7 @@ export function resolveCodexLaunch() {
  * @returns {boolean}
  */
 export function isCodexInstalled() {
+  if (resolveCodexNativeBinary()) return true;
   const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
   const codexJs = path.join(appData, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
   if (isExistingFile(codexJs)) return true;

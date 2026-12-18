@@ -611,13 +611,12 @@
 
     dom.providersConfigList.replaceChildren();
     const modeOptions = [
-      { id: 'auto', key: 'providerModeAuto' },
       { id: 'enabled', key: 'providerModeOn' },
       { id: 'disabled', key: 'providerModeOff' }
     ];
 
     plugins.forEach((p, idx) => {
-      const currentMode = p.mode || 'auto';
+      const currentMode = p.mode === 'disabled' ? 'disabled' : 'enabled';
       const orderControls = el('div', { className: 'segmented provider-order-btns' },
         el('button', {
           type: 'button',

@@ -128,7 +128,7 @@ export async function collectAntigravity() {
         name: 'Antigravity',
         subtitle: 'Google AI',
         status: 'not_installed',
-        statusMessage: 'CLI "agy" nicht gefunden. Installiere sie oder stelle den Anbieter auf Auto/Aus.',
+        statusMessage: 'CLI "agy" nicht gefunden. Installiere sie oder deaktiviere diesen Anbieter unter „Anbieter“.',
         source: 'agy (not installed)',
         fetchedAt,
         planTier: null,

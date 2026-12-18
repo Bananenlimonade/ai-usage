@@ -6,6 +6,7 @@ data/claude-pty-usage.json
 data/models-history.json
 data/config.json
 data/server.pid
+data/tray.pid
 data/sync.log
 data/*.tmp
 node_modules/

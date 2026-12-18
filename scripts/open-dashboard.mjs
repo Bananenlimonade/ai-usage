@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDataDir, getProjectRoot } from '../src/cli-resolve.js';
+import { openInBrowser } from '../src/open-url.js';
 import { runSync } from '../src/sync.js';
 
 const PORT = Number(process.env.PORT) || 4310;
@@ -20,19 +20,6 @@ async function isServerRunning() {
   } catch {
     return false;
   }
-}
-
-/**
- * Opens a URL or local file path in the default Windows browser.
- * @param {string} target
- */
-function openInBrowser(target) {
-  const child = spawn('cmd.exe', ['/c', 'start', '', target], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true
-  });
-  child.unref();
 }
 
 async function main() {

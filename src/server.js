@@ -158,7 +158,7 @@ export function createServer({
     const orderedPlugins = sortByProviderOrder(pluginList, config.providerOrder);
     const providerPlugins = orderedPlugins.map((plugin) => {
       const installed = Boolean(plugin.detectInstalled?.());
-      const mode = config.providers[plugin.id] || 'auto';
+      const mode = config.providers[plugin.id] || 'enabled';
       return {
         id: plugin.id,
         name: plugin.name,

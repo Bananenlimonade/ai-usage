@@ -305,7 +305,7 @@ export async function collectCodex() {
         name: 'Codex',
         subtitle: 'OpenAI',
         status: 'not_installed',
-        statusMessage: 'CLI "codex" nicht gefunden. Installiere sie oder stelle den Anbieter auf Auto/Aus.',
+        statusMessage: 'CLI "codex" nicht gefunden. Installiere sie oder deaktiviere diesen Anbieter unter „Anbieter“.',
         source: 'codex (not installed)',
         fetchedAt,
         planTier: null,

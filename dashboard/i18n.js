@@ -87,17 +87,16 @@
       chartSinglePointNote: 'Erst 1 Messpunkt vorhanden – alle 5 Minuten kommt automatisch ein neuer Punkt hinzu.',
       providersBtn: 'Anbieter',
       providersPanelTitle: 'Anbieter-Plugins',
-      providersPanelSubtitle: '{active} von {total} aktiv · Auto blendet nicht installierte CLIs aus',
+      providersPanelSubtitle: '{active} von {total} aktiv · Nicht installierte CLIs lassen sich hier ausblenden',
       providerInstalled: 'Installiert',
       providerNotFound: 'Nicht gefunden',
-      providerModeAuto: 'Auto',
       providerModeOn: 'An',
       providerModeOff: 'Aus',
-      providerStaticHint: 'Karten-Reihenfolge wird lokal im Browser gemerkt; An/Aus/Auto benötigt den Live-Server (npm start) oder data/config.json.',
+      providerStaticHint: 'Karten-Reihenfolge wird lokal im Browser gemerkt; An/Aus benötigt den Live-Server (npm start) oder data/config.json.',
       providerSaveError: 'Einstellung konnte nicht gespeichert werden: {err}',
       statusNotInstalled: 'Nicht installiert',
       noActiveProvidersTitle: 'Keine aktiven KI-Anbieter',
-      noActiveProvidersBody: 'Es wurde aktuell keine unterstützte CLI gefunden oder alle Anbieter sind deaktiviert. Öffne „Anbieter“, um den Status zu prüfen oder einen Anbieter manuell einzuschalten.',
+      noActiveProvidersBody: 'Alle unterstützten KI-Anbieter sind derzeit deaktiviert. Öffne „Anbieter“, um einen oder mehrere wieder einzuschalten.',
       openProvidersBtn: 'Anbieter konfigurieren',
       cardDragHint: 'Ziehen zum Umsortieren',
       moveUpLabel: 'Nach oben',
@@ -190,17 +189,16 @@
       chartSinglePointNote: 'Only 1 data point recorded so far — a new point is added automatically every 5 minutes.',
       providersBtn: 'Providers',
       providersPanelTitle: 'Provider plugins',
-      providersPanelSubtitle: '{active} of {total} active · Auto hides uninstalled CLIs',
+      providersPanelSubtitle: '{active} of {total} active · Uninstalled CLIs can be hidden here',
       providerInstalled: 'Installed',
       providerNotFound: 'Not found',
-      providerModeAuto: 'Auto',
       providerModeOn: 'On',
       providerModeOff: 'Off',
-      providerStaticHint: 'Card order is saved locally in your browser; toggling On/Off/Auto requires the Live Server (npm start) or editing data/config.json.',
+      providerStaticHint: 'Card order is saved locally in your browser; toggling On/Off requires the Live Server (npm start) or editing data/config.json.',
       providerSaveError: 'Failed to save setting: {err}',
       statusNotInstalled: 'Not installed',
       noActiveProvidersTitle: 'No active AI providers',
-      noActiveProvidersBody: 'No supported CLI was detected or all providers are currently disabled. Open "Providers" to check detection status or enable a provider manually.',
+      noActiveProvidersBody: 'All supported AI providers are currently disabled. Open "Providers" to re-enable one or more.',
       openProvidersBtn: 'Configure providers',
       cardDragHint: 'Drag to reorder',
       moveUpLabel: 'Move up',
@@ -393,9 +391,11 @@
     if (m) {
       return `Claude ${m[1]} active — automatic '/usage' probe waiting for connection (or check claude.ai/settings/usage).`;
     }
-    m = str.match(/^CLI "([^"]+)" nicht gefunden\. Installiere sie oder stelle den Anbieter auf Auto\/Aus\.$/);
+    m = str.match(
+      /^CLI "([^"]+)" nicht gefunden\. Installiere sie oder (?:deaktiviere diesen Anbieter unter „Anbieter“|stelle den Anbieter auf Auto\/Aus)\.$/
+    );
     if (m) {
-      return `CLI "${m[1]}" not found. Install it or set this provider to Auto/Off.`;
+      return `CLI "${m[1]}" not found. Install it or disable this provider under "Providers".`;
     }
     return str;
   }
